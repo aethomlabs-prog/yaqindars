@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { BOT_USERNAME, FIREBASE_CONFIG, FORCE_DEMO, LANG_SWITCH_ENABLED } from "../../config";
 import type { Backend, ProfileDoc } from "../lib/backend";
-import { getCurrentPosition, RISHTON, watchPosition } from "../lib/geo";
+import { canAutoLocate, getCurrentPosition, lastKnownFix, RISHTON, watchPosition } from "../lib/geo";
 import { setLogSender } from "../lib/errorLog";
 import { haptic, tgUser } from "../lib/telegram";
 import type { Address, Application, Center, Chat, Child, LatLng, Message } from "../lib/types";
@@ -276,6 +276,12 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   locate: async (explicit = false) => {
+    // Avtomatik so‘rov — faqat ruxsat oynasi qayta chiqmaydigan holatda; aks holda oxirgi ma’lum joy
+    if (!explicit && !(await canAutoLocate())) {
+      const last = lastKnownFix();
+      if (last && !get().userPos) set({ userPos: { lat: last.lat, lng: last.lng }, userAcc: last.acc, locStatus: "ok" });
+      return get().userPos;
+    }
     set({ locating: true });
     try {
       const f = await getCurrentPosition();

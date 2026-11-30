@@ -135,6 +135,14 @@ describe("ro'yxatdan o'tish va admin amallari", () => {
     await assertSucceeds(getDoc(doc(anon("parent1"), "registrations/r1")));
     await assertFails(getDoc(doc(anon("parent2"), "registrations/r1")));
   });
+  test("regPhotos: faqat JPEG data URL, o'z uid'i; o'qib bo'lmaydi", async () => {
+    const jpg = "data:image/jpeg;base64,AAAA";
+    await assertSucceeds(setDoc(doc(anon("parent1"), "regPhotos/p1"), { uid: "parent1", data: jpg, createdAt: serverTimestamp() }));
+    await assertFails(setDoc(doc(anon("parent1"), "regPhotos/p2"), { uid: "parent2", data: jpg, createdAt: serverTimestamp() }));
+    await assertFails(setDoc(doc(anon("parent1"), "regPhotos/p3"), { uid: "parent1", data: "data:image/png;base64,AAAA", createdAt: serverTimestamp() }));
+    await assertFails(setDoc(doc(anon("parent1"), "regPhotos/p4"), { uid: "parent1", data: "data:image/jpeg;base64," + "A".repeat(240001), createdAt: serverTimestamp() }));
+    await assertFails(getDoc(doc(anon("parent1"), "regPhotos/p1")));
+  });
   test("markazni o'chirish so'rovi — faqat admin; pauzani egasi olib tashlay olmaydi", async () => {
     const req = { type: "deleteCenter", centerId: "pub", status: "pending", createdAt: serverTimestamp() };
     await assertSucceeds(setDoc(doc(admin(), "botRequests/d1"), { ...req, tgId: 777 }));

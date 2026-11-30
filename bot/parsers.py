@@ -189,7 +189,7 @@ def parse_registration(raw: str) -> dict:
         "kind": kind,
         "name": _s(d.get("n"), 2, 80, "Nomi"),
         "phone": phone,
-        "address": _s(d.get("a"), 3, 150, "Manzil"),
+        "address": _s(d.get("a"), 0, 150, "Manzil", required=False),  # ixtiyoriy — pin yetarli
         "lat": float(lat),
         "lng": float(lng),
         "description": _s(d.get("d"), 0, 500, "Tavsif", required=False),
@@ -198,7 +198,18 @@ def parse_registration(raw: str) -> dict:
         "amenities": amenities,
         "groups": groups,
         "teachers": teachers,
+        "photoIds": _photo_ids(d.get("ph")),
     }
+
+
+_PHOTO_ID = __import__("re").compile(r"^[A-Za-z0-9]{10,40}$")
+
+
+def _photo_ids(v) -> list[str]:
+    """Ro'yxatdan o'tishda yuklangan rasmlar (regPhotos/{id}) — ko'pi bilan 5 ta."""
+    if not isinstance(v, list):
+        return []
+    return [x for x in v if isinstance(x, str) and _PHOTO_ID.match(x)][:5]
 
 
 # ---------------- Telegram Mini App initData tekshiruvi ----------------

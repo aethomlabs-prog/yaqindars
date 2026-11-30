@@ -53,7 +53,7 @@ export function ProfileEditSheet({ center, open, onClose }: { center: OwnerCente
   const aFrom = ageFrom ? Number(ageFrom) : null;
   const aTo = ageTo ? Number(ageTo) : null;
   const ageOk = (aFrom == null && aTo == null) || (aFrom != null && aTo != null && aFrom >= 2 && aTo <= 80 && aFrom <= aTo);
-  const valid = name.trim().length >= 2 && !!phoneOk && address.trim().length >= 3 && ageOk;
+  const valid = name.trim().length >= 2 && !!phoneOk && (address.trim().length === 0 || address.trim().length >= 3) && ageOk;
 
   const addFiles = async (files: FileList | null) => {
     if (!files?.length || !photos) return;
@@ -184,7 +184,7 @@ export function ProfileEditSheet({ center, open, onClose }: { center: OwnerCente
           {phone && !phoneOk && <span className="mt-1 block text-caption text-red-text">Raqam noto‘g‘ri</span>}
         </label>
         <label className="block">
-          <Label>Manzil (mo‘ljal bilan)</Label>
+          <Label>Manzil (ixtiyoriy, mo‘ljal bilan)</Label>
           <input className={field} value={address} onChange={(e) => setAddress(e.target.value)} maxLength={200} placeholder="Rishton, Mustaqillik ko‘chasi 12, bozor yonida" />
         </label>
         <div>

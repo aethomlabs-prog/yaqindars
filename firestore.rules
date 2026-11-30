@@ -401,6 +401,18 @@ service cloud.firestore {
 
     // Ro'yxatdan o'tish inline tugmadan ochilganda: ilova ma'lumot + Telegram initData yozadi,
     // bot imzoni tekshirib markazni yaratadi va natijani shu hujjatga yozadi. Faqat o'zi o'qiydi.
+    // Ro'yxatdan o'tishdagi ixtiyoriy rasmlar: foydalanuvchi yuklaydi, bot markazga ko'chirib o'chiradi
+    match /regPhotos/{id} {
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['uid', 'data', 'createdAt'])
+        && request.resource.data.uid == me()
+        && request.resource.data.data is string
+        && request.resource.data.data.size() <= 240000
+        && request.resource.data.data[0:23] == 'data:image/jpeg;base64,'
+        && request.resource.data.createdAt == request.time;
+      allow read, update, delete: if false;
+    }
+
     match /registrations/{id} {
       allow create: if signedIn()
         && request.resource.data.keys().hasOnly(['uid', 'payload', 'initData', 'status', 'createdAt'])

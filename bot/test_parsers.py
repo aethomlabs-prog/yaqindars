@@ -113,6 +113,12 @@ class RegistrationTest(unittest.TestCase):
         self.assertEqual((r["ageFrom"], r["ageTo"]), (7, 17))
         self.assertEqual(r["teachers"], [])
 
+    def test_address_optional_and_photo_ids(self):
+        r = parse_registration(_reg(a="", ph=["AbCdEf0123456789xyzW", "bad id!", 5, "Q1w2E3r4T5y6U7i8O9p0"]))
+        self.assertEqual(r["address"], "")
+        self.assertEqual(r["photoIds"], ["AbCdEf0123456789xyzW", "Q1w2E3r4T5y6U7i8O9p0"])
+        self.assertEqual(parse_registration(_reg())["photoIds"], [])
+
 
 TOKEN = "123:ABC"
 

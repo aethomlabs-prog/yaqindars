@@ -253,7 +253,7 @@ export function CenterPage({ centerId }: { centerId: string }) {
             {c.rating ? <Rating value={c.rating} count={c.reviewsCount} /> : <span className="rounded-full bg-green-soft px-2 py-0.5 text-caption font-semibold text-green-text">Yangi</span>}
           </div>
           <p className="mt-1.5 text-footnote text-ink2">
-            {c.kind === "tutor" ? "Repetitor" : "O‘quv markazi"} · <span className="tnum">{formatDistance(km)}</span> · {c.address}
+            {c.kind === "tutor" ? "Repetitor" : "O‘quv markazi"} · <span className="tnum">{formatDistance(km)}</span>{c.address ? ` · ${c.address}` : ""}
           </p>
         </div>
 
@@ -390,7 +390,7 @@ export function CenterPage({ centerId }: { centerId: string }) {
           <Section header="Ma’lumot" footer={updatedText(c.updatedMs)}>
             <div className="flex min-h-[44px] items-center gap-3 px-4 py-2.5 [box-shadow:inset_0_-0.5px_0_var(--sep)]">
               <MapPin size={18} className="shrink-0 text-ink2" aria-hidden />
-              <span className="flex-1 text-body">{c.address}</span>
+              <span className="flex-1 text-body">{c.address || "Xaritadagi joylashuv bo‘yicha"}</span>
             </div>
             {c.ageFrom != null && c.ageTo != null && (
               <div className="flex min-h-[44px] items-center gap-3 px-4 py-2.5 [box-shadow:inset_0_-0.5px_0_var(--sep)]">

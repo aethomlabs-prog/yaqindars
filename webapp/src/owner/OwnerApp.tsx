@@ -1,4 +1,4 @@
-/* Ta’lim beruvchi kabineti (bot: «🎓 Ta’lim beruvchi bo‘lib kirish» → ?mode=owner).
+/* Ta’lim beruvchi kabineti (bot: «🎓 Ta’lim beruvchi» → ?mode=owner).
  * Markazlarim → statistika, arizalar (Ko‘rdim / Qabul / Rad), guruhlar (bo‘sh joy ➖/➕, narx). */
 import { EmptyState, SkeletonList } from "../components/motion";
 import { AlertTriangle, CalendarClock, Check, ClipboardList, Crown, EyeOff, Eye, Gift, Hourglass, Map, Minus, Pencil, Phone, Plus, Send, Users, Wallet, X } from "lucide-react";
@@ -288,8 +288,8 @@ export default function OwnerApp() {
       ) : !owner ? (
         <EmptyState kind="applications" title="Kabinet Telegram ichida" text={
             inTelegram
-              ? "Kabinetga kirish uchun botdagi «🎓 Ta’lim beruvchi bo‘lib kirish» tugmasini bosing, so‘ng «Kabinetni ochish»ni tanlang."
-              : "Kabinet Telegram ichida ishlaydi: botga /start yozing va «🎓 Ta’lim beruvchi bo‘lib kirish» tugmasini bosing."
+              ? "Kabinetga kirish uchun botdagi «🎓 Ta’lim beruvchi» tugmasini bosing, so‘ng «Kabinetni ochish»ni tanlang."
+              : "Kabinet Telegram ichida ishlaydi: botga /start yozing va «🎓 Ta’lim beruvchi» tugmasini bosing."
           } action={{ label: "Ilovaga o‘tish", onClick: goMainApp }} />
       ) : centers === null ? (
         <SkeletonList count={3} />

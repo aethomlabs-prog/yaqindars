@@ -59,13 +59,19 @@ export interface Fix {
   acc: number | null;
 }
 
-/** Telegram’ning o‘z joylashuv API’si. Mavjud bo‘lmasa yoki rad etilsa — null. */
-export function tgLocation(): Promise<Fix | null> {
+/** Telegram LocationManager bormi (Bot API 8.0+). Ruxsatni Telegram bot uchun eslab qoladi. */
+export const hasTgLocation = () => !!(can("8.0") && tg?.LocationManager);
+
+/** Telegram’ning o‘z joylashuv API’si. Mavjud bo‘lmasa yoki rad etilsa — null.
+ *  onlyIfGranted — ruxsat hali berilmagan bo‘lsa so‘ramaydi (fonda kuzatish uchun). */
+export function tgLocation(onlyIfGranted = false): Promise<Fix | null> {
   const lm = can("8.0") ? tg.LocationManager : null;
   if (!lm) return Promise.resolve(null);
   return new Promise((resolve) => {
     const get = () => {
       if (!lm.isLocationAvailable) return resolve(null);
+      if (onlyIfGranted && !lm.isAccessGranted) return resolve(null);
+      if (lm.isAccessRequested && !lm.isAccessGranted) return resolve(null); // rad etgan — qayta so‘ramaymiz
       lm.getLocation((d: { latitude: number; longitude: number; horizontal_accuracy?: number } | null) =>
         resolve(d ? { lat: d.latitude, lng: d.longitude, acc: d.horizontal_accuracy ?? null } : null)
       );

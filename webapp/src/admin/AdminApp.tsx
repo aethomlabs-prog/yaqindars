@@ -172,7 +172,7 @@ function CenterRow({
             )}
           </div>
           <div className="mt-0.5 truncate text-footnote text-ink2">
-            {c.kind === "tutor" ? "Repetitor" : "Markaz"} · {c.address}
+            {c.kind === "tutor" ? "Repetitor" : "Markaz"} · {c.address || "manzil yozilmagan"}
           </div>
           <div className="tnum mt-0.5 text-footnote text-ink3">
             Tarif: {c.tariff === "vip" ? "VIP" : c.tariff === "oddiy" ? "Oddiy" : "—"} · {c.groups.length} guruh · {free} bo‘sh joy · {appsCount} ariza

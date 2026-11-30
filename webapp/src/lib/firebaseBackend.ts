@@ -220,6 +220,18 @@ function countVisit(db: Firestore) {
 
 /** Ro‘yxatdan o‘tish INLINE tugmadan ochilganda (sendData ishlamaydi): ma’lumot registrations ga yoziladi,
  * bot Telegram imzosini (initData) tekshirib markazni yaratadi va natijani shu hujjatga yozadi. */
+/** Ro‘yxatdan o‘tishdagi ixtiyoriy rasmlar — vaqtincha regPhotos ga; bot markazga ko‘chiradi. Id’lar qaytadi. */
+export async function uploadRegPhotos(photos: string[]): Promise<string[]> {
+  const list = photos.filter(isPhotoData).slice(0, PHOTO_MAX);
+  if (!list.length) return [];
+  const { app, db } = getDb();
+  const auth = getAuth(app);
+  await auth.authStateReady();
+  const user = auth.currentUser ?? (await signInAnonymously(auth)).user;
+  const refs = await Promise.all(list.map((data) => addDoc(collection(db, "regPhotos"), { uid: user.uid, data, createdAt: serverTimestamp() })));
+  return refs.map((r) => r.id);
+}
+
 export async function submitRegistration(payload: string): Promise<{ ok: boolean; text: string }> {
   const { app, db } = getDb();
   const auth = getAuth(app);

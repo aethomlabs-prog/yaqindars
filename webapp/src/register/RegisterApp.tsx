@@ -1,9 +1,10 @@
 /* Markaz / repetitorni ro‘yxatdan o‘tkazish (bot: /markaz → «Markazni qo‘shish»).
- * Qadamlar: Tarif → Ma’lumot → Joylashuv → Guruhlar → O‘qituvchilar → Tekshirish.
+ * Qadamlar: Tarif → Ma’lumot → Joylashuv → Rasmlar (ixtiyoriy) → Guruhlar → O‘qituvchilar → Tekshirish.
  * Ma’lumot Telegram.WebApp.sendData orqali botga ketadi, bot tekshirib Firestore’ga yozadi. */
-import { Check, CheckCircle2, ChevronLeft, Clock, GraduationCap, MapPin, Minus, Pencil, Plus, Trash2, Users } from "lucide-react";
+import { Check, CheckCircle2, ChevronLeft, Clock, GraduationCap, ImagePlus, Images, MapPin, Minus, Pencil, Plus, Trash2, Users } from "lucide-react";
 import { Skeleton } from "../components/motion";
-import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { compressImage, PHOTO_MAX } from "../lib/image";
 import { LogoMark, SubjectIcon } from "../components/brand";
 import { Avatar, Button, Chip, Segmented } from "../components/ios/controls";
 import { Sheet } from "../components/ios/Sheet";
@@ -271,11 +272,12 @@ function goMainApp() {
 }
 
 /* ---------- Asosiy oqim ---------- */
-type StepId = "tariff" | "info" | "location" | "groups" | "teachers" | "review";
+type StepId = "tariff" | "info" | "location" | "photos" | "groups" | "teachers" | "review";
 const TITLES: Record<StepId, string> = {
   tariff: "Tarifni tanlang",
   info: "Asosiy ma’lumot",
   location: "Joylashuv",
+  photos: "Rasmlar",
   groups: "Guruhlar",
   teachers: "O‘qituvchilar",
   review: "Tekshirish"
@@ -295,8 +297,31 @@ export default function RegisterApp() {
   const userPos = useApp((s) => s.userPos);
   const locate = useApp((s) => s.locate);
   const showToast = useApp((s) => s.showToast);
+  /** ixtiyoriy rasmlar — qoralamaga yozilmaydi (localStorage hajmi kichik) */
+  const [photos, setPhotos] = useState<string[]>([]);
+  const [adding, setAdding] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
 
-  const steps: StepId[] = d.kind === "tutor" ? ["tariff", "info", "location", "groups", "review"] : ["tariff", "info", "location", "groups", "teachers", "review"];
+  const addFiles = async (files: FileList | null) => {
+    if (!files?.length) return;
+    const room = PHOTO_MAX - photos.length;
+    if (room <= 0) return showToast(`Ko‘pi bilan ${PHOTO_MAX} ta rasm`, "info");
+    setAdding(true);
+    try {
+      const out: string[] = [];
+      for (const f of Array.from(files).slice(0, room)) out.push(await compressImage(f));
+      setPhotos((p) => [...p, ...out].slice(0, PHOTO_MAX));
+      if (files.length > room) showToast(`Faqat ${room} tasi qo‘shildi — ko‘pi bilan ${PHOTO_MAX} ta`, "info");
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : "Rasmni qo‘shib bo‘lmadi", "error");
+    } finally {
+      setAdding(false);
+      if (fileRef.current) fileRef.current.value = "";
+    }
+  };
+
+  const steps: StepId[] =
+    d.kind === "tutor" ? ["tariff", "info", "location", "photos", "groups", "review"] : ["tariff", "info", "location", "photos", "groups", "teachers", "review"];
   const step = steps[Math.min(i, steps.length - 1)];
   const patch = (p: Partial<Draft>) => setD((x) => ({ ...x, ...p }));
 
@@ -315,13 +340,14 @@ export default function RegisterApp() {
   }, [step]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const phone = normalizePhone(d.phone);
-  const payload = useMemo(() => buildPayload(d, phone ?? ""), [d, phone]);
-  const bytes = byteSize(payload);
+  const draftPayload = useMemo(() => buildPayload(d, phone ?? ""), [d, phone]);
+  const bytes = byteSize(draftPayload) + (photos.length ? 20 + photos.length * 23 : 0);
 
   const problems: Record<StepId, string | null> = {
     tariff: d.tariff ? null : "Tarifni tanlang",
     info: d.name.trim().length < 2 ? "Nomini kiriting" : !phone ? "Telefon raqamini to‘liq kiriting" : null,
-    location: !d.pos || (!picked && !userPos) ? "Pinni xaritada aniq joyga qo‘ying" : d.address.trim().length < 3 ? "Manzilni yozing" : null,
+    location: !d.pos || (!picked && !userPos) ? "Pinni xaritada aniq joyga qo‘ying" : null,
+    photos: null,
     groups: d.groups.length ? null : "Kamida bitta guruh qo‘shing",
     teachers: null,
     review: bytes > MAX_BYTES ? "Ma’lumot juda uzun — tavsif yoki izohlarni qisqartiring" : null
@@ -334,13 +360,29 @@ export default function RegisterApp() {
     document.getElementById("reg-scroll")?.scrollTo({ top: 0 });
   };
 
-  const submit = () => {
+  /** Rasmlarni vaqtincha Firestore’ga yuklaydi (bot markazga ko‘chiradi). Xato bo‘lsa — rasmsiz davom etamiz. */
+  const uploadPhotos = async (): Promise<string[]> => {
+    if (!photos.length || !inTelegram || !FIREBASE_CONFIG) return [];
+    try {
+      const fb = await import("../lib/firebaseBackend");
+      return await fb.uploadRegPhotos(photos);
+    } catch (e) {
+      console.error(e);
+      showToast("Rasmlar yuklanmadi — keyin kabinetda qo‘shasiz", "error");
+      return [];
+    }
+  };
+
+  const submit = async () => {
     const bad = steps.find((s) => problems[s]);
     if (bad) {
       showToast(problems[bad]!, "error");
       return go(steps.indexOf(bad));
     }
     haptic.success();
+    if (photos.length && inTelegram && FIREBASE_CONFIG) setResult({ status: "sending", text: "" });
+    const ids = await uploadPhotos();
+    const payload = buildPayload(d, phone ?? "", ids);
     // sendData faqat pastdagi klaviatura tugmasidan ochilganda ishlaydi (inline/menyu tugmasida query_id bo‘ladi)
     if (inTelegram && tg?.sendData && !tg.initDataUnsafe?.query_id) {
       try {
@@ -610,10 +652,51 @@ export default function RegisterApp() {
                   </Suspense>
                 </div>
                 <div>
-                  <Label>Manzil</Label>
+                  <Label hint="ixtiyoriy">Manzil</Label>
                   <input className={input} value={d.address} onChange={(e) => patch({ address: e.target.value.slice(0, 150) })} placeholder="Ko‘cha, uy, mo‘ljal — masalan: Navoiy ko‘chasi 5, bozor yonida" />
-                  <Err show={tried && d.address.trim().length < 3}>Manzilni yozing — ota-onalar shu bo‘yicha topadi</Err>
                 </div>
+              </div>
+            )}
+
+            {step === "photos" && (
+              <div className="space-y-3">
+                <p className="px-1 text-subhead text-ink2">
+                  Ixtiyoriy: {d.kind === "tutor" ? "dars xonasi" : "bino, sinf xonalari"} rasmlari — ota-onalar ishonchi oshadi. {PHOTO_MAX} tagacha, birinchisi muqova. Keyin kabinetda ham qo‘shsa bo‘ladi.
+                </p>
+                <div className="grid grid-cols-3 gap-2">
+                  {photos.map((p, k) => (
+                    <div key={k} className="relative aspect-square overflow-hidden rounded-[14px] bg-card2">
+                      <img src={p} alt={`${k + 1}-rasm`} className="h-full w-full object-cover" />
+                      {k === 0 && <span className="absolute left-1.5 top-1.5 rounded-full bg-black/55 px-1.5 py-px text-caption font-semibold text-white">Muqova</span>}
+                      <button
+                        aria-label="Rasmni o‘chirish"
+                        onClick={() => setPhotos(photos.filter((_, j) => j !== k))}
+                        className="absolute bottom-1.5 right-1.5 flex h-8 w-8 items-center justify-center rounded-full bg-black/55 text-white"
+                      >
+                        <Trash2 size={15} />
+                      </button>
+                    </div>
+                  ))}
+                  {photos.length < PHOTO_MAX && (
+                    <button
+                      onClick={() => fileRef.current?.click()}
+                      disabled={adding}
+                      className="focus-ring flex aspect-square flex-col items-center justify-center gap-1 rounded-[14px] border-2 border-dashed border-tint/40 text-footnote text-tint"
+                    >
+                      {adding ? (
+                        <span className="app-busy" aria-label="Yuklanmoqda">
+                          <i />
+                          <i />
+                          <i />
+                        </span>
+                      ) : (
+                        <ImagePlus size={24} aria-hidden />
+                      )}
+                      Rasm qo‘shish
+                    </button>
+                  )}
+                </div>
+                <input ref={fileRef} type="file" accept="image/*" multiple className="hidden" onChange={(e) => addFiles(e.target.files)} aria-label="Rasm tanlash" />
               </div>
             )}
 
@@ -690,22 +773,23 @@ export default function RegisterApp() {
               <div className="space-y-3">
                 {[
                   {
-                    k: 0,
+                    k: "tariff" as StepId,
                     icon: <GraduationCap size={18} />,
                     title: "Tarif",
                     body: d.tariff ? `${TARIFFS[d.tariff].title} — ${fmtSum(tariffPrice(d.kind, d.tariff))}/oy (${TRIAL_DAYS} kun bepul)` : "—"
                   },
                   {
-                    k: 1,
+                    k: "info" as StepId,
                     icon: <Pencil size={18} />,
                     title: d.name || "Nomi",
                     body: [d.kind === "tutor" ? "Repetitor" : "O‘quv markazi", d.phone, d.amenities.join(", ")].filter(Boolean).join(" · ")
                   },
-                  { k: 2, icon: <MapPin size={18} />, title: "Manzil", body: d.address || "—" },
-                  { k: 3, icon: <Clock size={18} />, title: `Guruhlar: ${d.groups.length} ta`, body: d.groups.map((g) => `${g.subject} (${g.days.join(", ")})`).join(", ") || "—" },
-                  ...(d.kind === "tutor" ? [] : [{ k: 4, icon: <Users size={18} />, title: `O‘qituvchilar: ${d.teachers.length} ta`, body: d.teachers.map((t) => t.name).join(", ") || "Keyin qo‘shish mumkin" }])
+                  { k: "location" as StepId, icon: <MapPin size={18} />, title: "Manzil", body: d.address || "Xaritadagi pin bo‘yicha" },
+                  { k: "photos" as StepId, icon: <Images size={18} />, title: `Rasmlar: ${photos.length} ta`, body: photos.length ? "Birinchisi — muqova" : "Keyin kabinetda qo‘shish mumkin" },
+                  { k: "groups" as StepId, icon: <Clock size={18} />, title: `Guruhlar: ${d.groups.length} ta`, body: d.groups.map((g) => `${g.subject} (${g.days.join(", ")})`).join(", ") || "—" },
+                  ...(d.kind === "tutor" ? [] : [{ k: "teachers" as StepId, icon: <Users size={18} />, title: `O‘qituvchilar: ${d.teachers.length} ta`, body: d.teachers.map((t) => t.name).join(", ") || "Keyin qo‘shish mumkin" }])
                 ].map((r) => (
-                  <button key={r.k} onClick={() => go(r.k)} className="focus-ring flex w-full items-start gap-3 rounded-card bg-card p-4 text-left shadow-card active:bg-fill">
+                  <button key={r.k} onClick={() => go(steps.indexOf(r.k))} className="focus-ring flex w-full items-start gap-3 rounded-card bg-card p-4 text-left shadow-card active:bg-fill">
                     <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-tint/10 text-tint" aria-hidden>
                       {r.icon}
                     </span>

@@ -26,6 +26,8 @@ export interface Draft {
   pos: LatLng | null;
   groups: Group[];
   teachers: Teacher[];
+  /** ixtiyoriy rasmlar (siqilgan JPEG data URL, ≤5) — botga alohida yuklanadi, payload’ga faqat id’lar */
+  photos?: string[];
 }
 
 export const EMPTY_DRAFT: Draft = {
@@ -51,7 +53,7 @@ const age = (v: string) => {
 };
 
 /** Qisqa kalitlar — Telegram sendData 4096 baytga sig‘sin */
-export function buildPayload(d: Draft, phone: string): string {
+export function buildPayload(d: Draft, phone: string, photoIds: string[] = []): string {
   const r6 = (x: number) => Math.round(x * 1e6) / 1e6;
   return JSON.stringify({
     v: 1,
@@ -67,7 +69,8 @@ export function buildPayload(d: Draft, phone: string): string {
     at: age(d.ageTo),
     am: d.amenities,
     g: d.groups.map((g) => [g.subject, g.days.join(","), g.time, g.price, g.freeSeats]),
-    tc: d.kind === "tutor" ? [] : d.teachers.map((x) => [x.name, x.subject, x.experience, x.about])
+    tc: d.kind === "tutor" ? [] : d.teachers.map((x) => [x.name, x.subject, x.experience, x.about]),
+    ...(photoIds.length ? { ph: photoIds } : {})
   });
 }
 

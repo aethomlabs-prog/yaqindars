@@ -156,7 +156,7 @@ function AdminRoot() {
   );
 }
 
-/** Ta’lim beruvchi kabineti (bot: «🎓 Ta’lim beruvchi bo‘lib kirish») */
+/** Ta’lim beruvchi kabineti (bot: «🎓 Ta’lim beruvchi») */
 function OwnerRoot() {
   useTheme();
   const boot = useApp((s) => s.boot);

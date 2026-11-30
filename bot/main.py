@@ -407,8 +407,11 @@ async def cancel(message: Message, state: FSMContext):
 # Reply menyu tugmalari (matni bo'yicha ushlanadi)
 BTN_INSTALL = "📲 O‘rnatib olish"
 BTN_OPEN = "🚀 Ochish"
-BTN_ADMIN = "💬 Admin bilan bog‘lanish"
-BTN_TEACHER = "🎓 Ta’lim beruvchi bo‘lib kirish"
+BTN_ADMIN = "💬 Bog‘lanish"
+BTN_TEACHER = "🎓 Ta’lim beruvchi"
+# eski klaviaturasi qolgan foydalanuvchilar uchun
+OLD_BTN_ADMIN = "💬 Admin bilan bog‘lanish"
+OLD_BTN_TEACHER = "🎓 Ta’lim beruvchi bo‘lib kirish"
 
 
 def ibtn(text: str, url: str, style: str | None = None) -> InlineKeyboardButton:
@@ -616,7 +619,7 @@ async def menu_open(message: Message, state: FSMContext, bot: Bot):
     await message.answer("Ilovani ochish uchun tugmani bosing 👇\n(yoki yozish maydoni yonidagi «Ochish» tugmasi)", reply_markup=kb)
 
 
-@router.message(F.text == BTN_TEACHER)
+@router.message(F.text.in_({BTN_TEACHER, OLD_BTN_TEACHER}))
 async def menu_teacher(message: Message, state: FSMContext, bot: Bot):
     await state.clear()
     if not await require_sub(message, bot, "teacher"):
@@ -628,7 +631,7 @@ async def menu_teacher(message: Message, state: FSMContext, bot: Bot):
             [ubtn("🎬 Qo‘llanmani ko‘rish", GUIDE_URL, "primary")],
         ])
         await message.answer(
-            "🎓 <b>Ta’lim beruvchi bo‘lib kirish</b>\n\n"
+            "🎓 <b>Ta’lim beruvchi</b>\n\n"
             f"Markaz yoki repetitor sifatida 3–5 daqiqada qo‘shiling — birinchi {TRIAL_DAYS} kun bepul.\n\n"
             f"🎬 Qo‘llanma: {GUIDE_URL}",
             reply_markup=kb,
@@ -651,14 +654,14 @@ GUIDE_URL = "https://youtu.be/J7YzHbMdqUk"  # markaz ochish bo'yicha video qo'll
 ADMIN_PHONE = "+998 90 389 21 26"
 
 
-@router.message(F.text == BTN_ADMIN)
+@router.message(F.text.in_({BTN_ADMIN, OLD_BTN_ADMIN}))
 async def menu_admin(message: Message, state: FSMContext):
     await state.clear()
     rows = [[InlineKeyboardButton(text=f"✈️ Telegram: @{ADMIN_TG}", url=f"https://t.me/{ADMIN_TG}", style="primary")]]
     if ADMIN_IDS:
         rows.append([btn("✍️ Shu yerda yozish", "sup")])
     await message.answer(
-        "💬 <b>Admin bilan bog‘lanish</b>\n\n"
+        "💬 <b>Bog‘lanish</b>\n\n"
         f"✈️ Telegram: @{ADMIN_TG}\n"
         f"📞 Telefon: {ADMIN_PHONE}\n\n"
         "Yoki savolingizni shu yerda yozing — adminga yetkazaman.",
@@ -804,6 +807,7 @@ async def register_center(bot: Bot, user, raw: str) -> tuple[bool, str]:
         await bot.send_message(chat, "Bu markaz allaqachon yuborilgan va admin tekshiruvida. Panel: /markaz", reply_markup=main_menu())
         return False, "Bu markaz allaqachon yuborilgan va admin tekshiruvida"
 
+    photo_ids = data.pop("photoIds", [])
     doc = {
         **data,
         "vip": False,  # VIP tarif admin tasdiqlaganda yoqiladi
@@ -816,21 +820,43 @@ async def register_center(bot: Bot, user, raw: str) -> tuple[bool, str]:
         "lastReminderAt": None,
     }
     _, ref = await asyncio.to_thread(CENTERS.add, doc)
+    if photo_ids:
+        try:
+            await asyncio.to_thread(attach_reg_photos, ref.id, photo_ids)
+        except Exception:  # noqa: BLE001 — rasmsiz ham markaz yaratilgan; kabinetda qo'shsa bo'ladi
+            log.exception("Ro'yxatdan o'tish rasmlari %s", ref.id)
     tariff_name = "VIP" if data["tariff"] == "vip" else "Oddiy"
     await bot.send_message(
         chat,
         f"✅ <b>{escape(data['name'])}</b> qabul qilindi!\n"
-        f"Tarif: {tariff_name} — {fmt_sum(tariff_price(data.get('kind'), data['tariff']))}/oy, birinchi {TRIAL_DAYS} kun bepul.\n\n"
-        "Admin tekshirgach (odatda 1 kun ichida) markazingiz xaritada ko‘rinadi. "
-        "Bo‘sh joylar va narxlarni quyidagi panelda boshqarasiz:",
-        reply_markup=main_menu(),
+        f"Tarif: {tariff_name} — {fmt_sum(tariff_price(data.get('kind'), data['tariff']))}/oy · {TRIAL_DAYS} kun bepul.\n"
+        "Admin tekshirgach (odatda 1 kun ichida) xaritada ko‘rinadi.",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[ibtn("✏️ Tahrirlash", OWNER_URL, "primary")]]),
     )
-    snap = await get_center(ref.id)
-    if snap:
-        text, kb = panel(ref.id, as_dict(snap))
-        await bot.send_message(chat, text, reply_markup=kb)
     await notify_admins_new_center(bot, ref.id, doc, user)
     return True, f"«{data['name']}» qabul qilindi — admin tekshiradi"
+
+
+REG_PHOTOS = db.collection("regPhotos")
+
+
+def attach_reg_photos(cid: str, ids: list[str]) -> int:
+    """Ro'yxatdan o'tishda yuklangan rasmlarni (regPhotos/{id}) markazga ko'chiradi va vaqtinchalarini o'chiradi."""
+    photos = []
+    for pid in ids[:5]:
+        d = REG_PHOTOS.document(pid).get()
+        data = (d.to_dict() or {}).get("data") if d.exists else None
+        if isinstance(data, str) and data.startswith("data:image/jpeg;base64,") and len(data) <= 240000:
+            photos.append(data)
+    batch = db.batch()
+    for i, data in enumerate(photos):
+        batch.set(CENTERS.document(cid).collection("photos").document(str(i)), {"data": data, "order": i})
+    if photos:
+        batch.update(CENTERS.document(cid), {"photoCount": len(photos)})
+    for pid in ids[:5]:
+        batch.delete(REG_PHOTOS.document(pid))
+    batch.commit()
+    return len(photos)
 
 
 # Inline tugmadan ochilgan ro'yxatdan o'tish oynasi sendData qila olmaydi — ma'lumotni registrations/{id} ga
@@ -877,7 +903,7 @@ async def notify_admins_new_center(bot: Bot, cid: str, data: dict, user):
     lines = [
         f"🆕 Yangi {'repetitor' if data.get('kind') == 'tutor' else 'markaz'}: <b>{escape(data['name'])}</b>",
         f"💼 Tarif: <b>{'VIP' if tariff == 'vip' else 'Oddiy'}</b>" if tariff else "💼 Tarif: tanlanmagan (matn orqali)",
-        f"📍 {escape(data['address'])}",
+        f"📍 {escape(data.get('address') or 'Manzil yozilmagan (pin xaritada)')}",
         f"📞 {escape(data['phone'])}",
         f"🏷 Sharoitlar: {escape(', '.join(data.get('amenities') or []) or '—')}",
     ]
@@ -1984,7 +2010,7 @@ async def process_web_approval(bot: Bot, ref):
         vip = f" ⭐ VIP tarif yoqildi (birinchi {TRIAL_DAYS} kun bepul)." if c.get("vip") else ""
         text = f"🎉 <b>{name}</b> tasdiqlandi va xaritada ko‘rinmoqda!{vip}\nGuruhlar va bo‘sh joylarni boshqarish: /markaz"
     else:
-        text = f"Afsuski, <b>{name}</b> ro‘yxatdan o‘tkazilmadi. Savollar bo‘lsa — «💬 Admin bilan bog‘lanish»."
+        text = f"Afsuski, <b>{name}</b> ro‘yxatdan o‘tkazilmadi. Savollar bo‘lsa — «💬 Bog‘lanish»."
         await asyncio.to_thread(ref.delete)
     if isinstance(owner, int):
         try:

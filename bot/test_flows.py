@@ -200,6 +200,51 @@ class FlowTest(unittest.TestCase):
         self.feed(msg(1007, m.BTN_TEACHER))
         self.assertTrue(any(b.callback_data == "sub:teacher" for b in self.buttons()))
 
+    def test_short_menu_labels_and_old_labels_still_work(self):
+        self.assertLessEqual(len(m.BTN_ADMIN), 14)
+        self.assertLessEqual(len(m.BTN_TEACHER), 18)
+        for label in (m.BTN_ADMIN, m.OLD_BTN_ADMIN):
+            self.s.calls.clear()
+            self.feed(msg(1012, label))
+            self.assertIn("Bog‘lanish", self.sent()[0].text)
+
+    def test_registration_short_reply_with_edit_button_and_photos(self):
+        import json
+        added, attached = [], []
+
+        class FakeCenters:
+            def add(self, doc):
+                added.append(doc)
+                class R:
+                    id = "c-new"
+                return None, R()
+
+        async def no_centers(uid):
+            return []
+
+        async def no_notify(*a):
+            return None
+        raw = json.dumps({"v": 1, "t": "oddiy", "k": "center", "n": "Eimtihon", "p": "+998901234567", "a": "",
+                          "la": 40.35, "lo": 71.28, "g": [["SAT", "Du,Se", "19:30–21:30", 600000, 6]],
+                          "ph": ["AbCdEf0123456789xyzW"]}, ensure_ascii=False)
+        saved = m.CENTERS, m.owner_centers, m.notify_admins_new_center, m.attach_reg_photos
+        m.CENTERS, m.owner_centers, m.notify_admins_new_center = FakeCenters(), no_centers, no_notify
+        m.attach_reg_photos = lambda cid, ids: attached.append((cid, ids)) or len(ids)
+        try:
+            ok, _ = self.loop.run_until_complete(m.register_center(self.bot, user(1013), raw))
+        finally:
+            m.CENTERS, m.owner_centers, m.notify_admins_new_center, m.attach_reg_photos = saved
+        self.assertTrue(ok)
+        self.assertNotIn("photoIds", added[0])
+        self.assertEqual(attached, [("c-new", ["AbCdEf0123456789xyzW"])])
+        sent = self.sent()
+        self.assertEqual(len(sent), 1)  # panel (➖/➕) endi yuborilmaydi
+        self.assertIn("qabul qilindi", sent[0].text)
+        self.assertLess(len(sent[0].text), 200)
+        btns = self.buttons()
+        self.assertEqual([(b.text, b.web_app.url) for b in btns], [("✏️ Tahrirlash", m.OWNER_URL)])
+        self.assert_valid_buttons()
+
     def test_start_is_counted_for_stats(self):
         self.feed(msg(1009, "/start"))  # obuna bo'lmagan — baribir sanaladi
         self.s.members.add(1010)
