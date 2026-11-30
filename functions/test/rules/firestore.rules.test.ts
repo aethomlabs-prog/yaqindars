@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { assertFails, assertSucceeds, initializeTestEnvironment, type RulesTestEnvironment } from "@firebase/rules-unit-testing";
-import { doc, getDoc, setDoc, updateDoc, collection, getDocs, query, where, serverTimestamp, deleteDoc } from "firebase/firestore";
+import { doc, getDoc, setDoc, updateDoc, collection, getDocs, query, where, serverTimestamp, deleteDoc, increment } from "firebase/firestore";
 
 let env: RulesTestEnvironment;
 const [host, port] = (process.env.FIRESTORE_EMULATOR_HOST ?? "127.0.0.1:8085").split(":");
@@ -109,5 +109,19 @@ describe("foydalanuvchi, chat, kirish tokenlari", () => {
     await assertFails(setDoc(doc(anon("parent1"), "tgLogins/tok2"), { anonUid: "parent1", status: "confirmed" }));
     await assertFails(getDoc(doc(admin(), "counters/x")));
     await assertFails(deleteDoc(doc(anon("parent1"), "tgLogins/tok")));
+  });
+});
+
+
+describe("statistika", () => {
+  test("ilova ochilishi (launch) faqat +1; botUsers — faqat admin", async () => {
+    const db = anon("parent1");
+    await assertSucceeds(setDoc(doc(db, "dailyStats/2026-11-30"), { date: "2026-11-30", launch: increment(1) }, { merge: true }));
+    await assertSucceeds(setDoc(doc(db, "dailyStats/2026-11-30"), { date: "2026-11-30", launch: increment(1) }, { merge: true }));
+    await assertFails(setDoc(doc(db, "dailyStats/2026-11-30"), { launch: increment(5) }, { merge: true }));
+    await assertFails(setDoc(doc(db, "dailyStats/2026-11-30"), { botStart: increment(1) }, { merge: true }));
+    await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), "botUsers/5"), { firstAt: 1 }));
+    await assertSucceeds(getDocs(collection(admin(), "botUsers")));
+    await assertFails(getDocs(collection(db, "botUsers")));
   });
 });

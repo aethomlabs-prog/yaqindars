@@ -189,7 +189,7 @@ export function createDemoBackend(): Backend {
       ];
     },
     async counts() {
-      return { chats: state.chats.length, waitlist: 6, ai24h: 14 };
+      return { chats: state.chats.length, waitlist: 6, ai24h: 14, botUsers: 1248 };
     },
     async markPaid(c, months) {
       const x = adminCenters.find((y) => y.id === c.id);
@@ -208,7 +208,8 @@ export function createDemoBackend(): Backend {
         if (date < sinceDate) continue;
         const apply = adminApps.filter((a) => new Date(a.createdMs + 5 * 3600000).toISOString().slice(0, 10) === date).length;
         const open = Math.round(40 + rnd() * 30 + (29 - d) * 2);
-        out.push({ date, open, view: Math.round(open * (0.45 + rnd() * 0.2)), apply, accept: Math.round(apply * 0.4) });
+        const botStart = Math.round(open * (0.7 + rnd() * 0.3));
+        out.push({ date, open, launch: Math.round(open * (1.6 + rnd() * 0.6)), view: Math.round(open * (0.45 + rnd() * 0.2)), apply, accept: Math.round(apply * 0.4), botStart, botNew: Math.round(botStart * 0.35) });
       }
       return out;
     },

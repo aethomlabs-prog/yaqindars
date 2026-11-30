@@ -567,6 +567,7 @@ async def send_welcome(message: Message):
 @router.message(CommandStart())
 async def start(message: Message, state: FSMContext, command: CommandObject, bot: Bot):
     await state.clear()
+    track_start(message.from_user.id)
     arg = (command.args or "").strip()
     if not await require_sub(message, bot, "markaz" if arg == "markaz" else "start"):
         return
@@ -1317,6 +1318,7 @@ def delete_user_data(tg_id: int) -> dict:
     # Baholar: shaxsiy yozuv (izoh) o'chadi; markazning umumiy o'rtachasi anonim qoladi
     out["baholar"] = _delete_query(RATINGS.where(filter=FieldFilter("userTgId", "==", tg_id)))
     out["shikoyatlar"] = _delete_query(REPORTS.where(filter=FieldFilter("tgId", "==", tg_id)))
+    BOT_USERS.document(str(tg_id)).delete()
     # Telegram bog'lanishi: claim'ni olib tashlaymiz (anonim akkaunt boshqa hech narsani ko'ra olmaydi)
     for link in LINKS.where(filter=FieldFilter("tg", "==", tg_id)).stream():
         try:
@@ -2025,6 +2027,35 @@ CENTER_STATS = db.collection("centerStats")  # kunlik agregat: {cid}_{sana}: vie
 DAILY_STATS = db.collection("dailyStats")  # {sana}: open, view (ilova) · apply, accept (bot) — admin voronkasi
 SOURCE_STATS = db.collection("sourceStats")  # {src_kanal | c_markaz}: users (ilova) · apps (bot)
 _DAILY_FIELD = {"apps": "apply", "accepted": "accept"}
+BOT_USERS = db.collection("botUsers")  # {tgId}: firstAt — botga kirgan noyob foydalanuvchilar (admin uchun soni)
+
+
+def _count_start(user_id: int):
+    """Admin statistikasi: dailyStats/{sana}.botStart += 1; birinchi marta kirgan bo'lsa botNew += 1."""
+    date = local_date(datetime.now(timezone.utc))
+    try:
+        new = False
+        try:
+            BOT_USERS.document(str(user_id)).create({"firstAt": firestore.SERVER_TIMESTAMP})
+            new = True
+        except AlreadyExists:
+            pass
+        patch = {"date": date, "botStart": firestore.Increment(1)}
+        if new:
+            patch["botNew"] = firestore.Increment(1)
+        DAILY_STATS.document(date).set(patch, merge=True)
+    except Exception as e:  # noqa: BLE001 — statistika botni to'xtatmasin
+        log.info("/start statistikasi yozilmadi: %s", e)
+
+
+_bg_tasks: set = set()
+
+
+def track_start(user_id: int):
+    """Fonda yozadi — /start javobi kechikmasin."""
+    task = asyncio.get_running_loop().create_task(asyncio.to_thread(_count_start, user_id))
+    _bg_tasks.add(task)
+    task.add_done_callback(_bg_tasks.discard)
 BOT_USERNAME = "yaqindars_bot"  # main() da get_me() bilan yangilanadi
 
 

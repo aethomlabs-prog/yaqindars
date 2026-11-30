@@ -201,6 +201,8 @@ export async function prefetchCenters(cb: (centers: Center[], fromCache: boolean
 /** Voronka va manbalar: kuniga bir marta «ilova ochildi» (qurilma), manba bo‘yicha birinchi kelish — bir marta */
 function countVisit(db: Firestore) {
   const date = tashkentDate();
+  // Har ochilish (jami) — admin «Ilova necha marta ochildi»
+  setDoc(doc(db, "dailyStats", date), { date, launch: increment(1) }, { merge: true }).catch(() => {});
   try {
     if (localStorage.getItem("yd-open") !== date) {
       localStorage.setItem("yd-open", date);
@@ -352,12 +354,13 @@ export async function createFirebaseBackend(): Promise<Backend> {
         },
         async counts() {
           const day = Timestamp.fromMillis(Date.now() - 86400000);
-          const [chats, waitlist, ai] = await Promise.all([
+          const [chats, waitlist, ai, botUsers] = await Promise.all([
             getCountFromServer(collection(db, "chats")).catch(() => null),
             getCountFromServer(collection(db, "waitlist")).catch(() => null),
-            getCountFromServer(query(collection(db, "aiRequests"), where("createdAt", ">=", day))).catch(() => null)
+            getCountFromServer(query(collection(db, "aiRequests"), where("createdAt", ">=", day))).catch(() => null),
+            getCountFromServer(collection(db, "botUsers")).catch(() => null)
           ]);
-          return { chats: chats?.data().count ?? 0, waitlist: waitlist?.data().count ?? 0, ai24h: ai?.data().count ?? 0 };
+          return { chats: chats?.data().count ?? 0, waitlist: waitlist?.data().count ?? 0, ai24h: ai?.data().count ?? 0, botUsers: botUsers?.data().count ?? 0 };
         },
         async markPaid(c, months) {
           const until = extendUntil(billingOf(c), months);
@@ -372,7 +375,16 @@ export async function createFirebaseBackend(): Promise<Backend> {
           const snap = await getDocs(query(collection(db, "dailyStats"), where("date", ">=", sinceDate)));
           return snap.docs.map((d): DailyStat => {
             const x = d.data();
-            return { date: d.id, open: num(x.open) ?? 0, view: num(x.view) ?? 0, apply: num(x.apply) ?? 0, accept: num(x.accept) ?? 0 };
+            return {
+              date: d.id,
+              open: num(x.open) ?? 0,
+              launch: num(x.launch) ?? 0,
+              view: num(x.view) ?? 0,
+              apply: num(x.apply) ?? 0,
+              accept: num(x.accept) ?? 0,
+              botStart: num(x.botStart) ?? 0,
+              botNew: num(x.botNew) ?? 0
+            };
           });
         },
         async loadSources() {

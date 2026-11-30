@@ -25,7 +25,9 @@ import {
   Copy,
   Plus,
   TrendingUp,
+  Smartphone,
   UserX,
+  Users,
   X,
   XCircle
 } from "lucide-react";
@@ -219,7 +221,7 @@ export default function AdminApp() {
   const [centers, setCenters] = useState<AdminCenter[] | null>(null);
   const [apps, setApps] = useState<App[]>([]);
   const [logs, setLogs] = useState<AdminLog[]>([]);
-  const [counts, setCounts] = useState<AdminCounts>({ chats: 0, waitlist: 0, ai24h: 0 });
+  const [counts, setCounts] = useState<AdminCounts>({ chats: 0, waitlist: 0, ai24h: 0, botUsers: 0 });
   const [loading, setLoading] = useState(false);
   const [dailyStats, setDailyStats] = useState<DailyStat[]>([]);
   const [sources, setSources] = useState<SourceStat[]>([]);
@@ -322,7 +324,7 @@ export default function AdminApp() {
     const from = tDate(since);
     const rows = dailyStats.filter((d) => d.date >= from);
     const sum = (k: keyof Omit<DailyStat, "date">) => rows.reduce((s, d) => s + d[k], 0);
-    return { open: sum("open"), view: sum("view"), apply: sum("apply"), accept: sum("accept") };
+    return { open: sum("open"), launch: sum("launch"), view: sum("view"), apply: sum("apply"), accept: sum("accept"), botStart: sum("botStart"), botNew: sum("botNew") };
   }, [dailyStats, since]);
 
   const funnelDaily = useMemo(() => {
@@ -331,7 +333,7 @@ export default function AdminApp() {
     const out: (DailyStat & { label: string })[] = [];
     for (let i = n - 1; i >= 0; i--) {
       const date = tDate(Date.now() - i * DAY);
-      const d = by.get(date) ?? { date, open: 0, view: 0, apply: 0, accept: 0 };
+      const d = by.get(date) ?? { date, open: 0, launch: 0, view: 0, apply: 0, accept: 0, botStart: 0, botNew: 0 };
       out.push({ ...d, label: `${date.slice(8)}.${date.slice(5, 7)}` });
     }
     return out;
@@ -560,6 +562,8 @@ export default function AdminApp() {
           ) : tab === "overview" ? (
             <div className="space-y-4">
               <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-4">
+                <Kpi icon={<Bot size={15} />} label={`Botga /start (${days} kun)`} value={funnel.botStart} sub={`yangi ${funnel.botNew} · jami foydalanuvchi ${counts.botUsers}`} />
+                <Kpi icon={<Smartphone size={15} />} label={`Ilova ochildi (${days} kun)`} value={funnel.launch} sub={`noyob: ${funnel.open} qurilma/kun`} />
                 <Kpi icon={<Building2 size={15} />} label="Markazlar" value={stats.approved} sub={`jami ${stats.total} · VIP ${stats.vip}`} />
                 <Kpi icon={<Hourglass size={15} />} label="Tasdiq kutmoqda" value={stats.pending.length} tone="var(--st-warning)" alert={stats.pending.length > 0} sub={stats.pending.length ? "pastda navbat" : "navbat bo‘sh"} />
                 <Kpi icon={<Wallet size={15} />} label="Oylik daromad (taxm.)" value={fmtSum(stats.mrr).replace(" so‘m", "")} sub="so‘m · 15 kunlik bepul davr hisobga olinmagan" tone="var(--st-good)" />
@@ -627,9 +631,23 @@ export default function AdminApp() {
                 </div>
               </Card>
 
-              <Card title="Ilova ochilishi — kunlar bo‘yicha" right={<span className="tnum text-footnote text-ink3">jami {funnel.open}</span>}>
-                <BarChart data={funnelDaily.map((d) => ({ key: d.date, label: d.label, value: d.open }))} labelEvery={days === "7" ? 1 : days === "30" ? 7 : 15} />
-                <TableView head={["Kun", "Ochildi", "Ko‘rildi", "Ariza", "Qabul"]} rows={funnelDaily.map((d) => [d.label, d.open, d.view, d.apply, d.accept])} />
+              <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+                <Kpi icon={<Bot size={15} />} label="Botga /start" value={funnel.botStart} sub={`${days} kun`} />
+                <Kpi icon={<Users size={15} />} label="Yangi bot foydalanuvchilari" value={funnel.botNew} sub={`jami ${counts.botUsers}`} tone="var(--st-good)" />
+                <Kpi icon={<Smartphone size={15} />} label="Ilova ochildi (jami)" value={funnel.launch} sub={`${days} kun`} />
+                <Kpi icon={<Eye size={15} />} label="Noyob ochilish" value={funnel.open} sub="qurilma/kun" />
+              </div>
+
+              <Card title="Botga /start — kunlar bo‘yicha" right={<span className="tnum text-footnote text-ink3">jami {funnel.botStart}</span>}>
+                <BarChart data={funnelDaily.map((d) => ({ key: d.date, label: d.label, value: d.botStart }))} labelEvery={days === "7" ? 1 : days === "30" ? 7 : 15} />
+              </Card>
+
+              <Card title="Ilova ochilishi — kunlar bo‘yicha" right={<span className="tnum text-footnote text-ink3">jami {funnel.launch}</span>}>
+                <BarChart data={funnelDaily.map((d) => ({ key: d.date, label: d.label, value: d.launch }))} labelEvery={days === "7" ? 1 : days === "30" ? 7 : 15} />
+                <TableView
+                  head={["Kun", "/start", "Yangi", "Ilova ochildi", "Noyob", "Ko‘rildi", "Ariza", "Qabul"]}
+                  rows={funnelDaily.map((d) => [d.label, d.botStart, d.botNew, d.launch, d.open, d.view, d.apply, d.accept])}
+                />
               </Card>
 
               <Card title="Manbalar" right={<span className="text-footnote text-ink3">/link kanal · markaz QR’i</span>}>

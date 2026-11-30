@@ -72,10 +72,17 @@ export interface QuickCenterInput {
 /** Kunlik voronka: ilova ochildi (qurilma/kun) → markaz ko‘rildi → ariza → qabul */
 export interface DailyStat {
   date: string;
+  /** ilova ochilgan qurilmalar (qurilma/kun — noyob) */
   open: number;
+  /** ilova necha marta ochilgani (har ochilish) */
+  launch: number;
   view: number;
   apply: number;
   accept: number;
+  /** botga /start necha marta bosilgani */
+  botStart: number;
+  /** botga birinchi marta kirganlar */
+  botNew: number;
 }
 /** Manba (src_<kanal> yoki c_<markazId>): kelgan foydalanuvchilar va arizalar */
 export interface SourceStat {
@@ -84,6 +91,8 @@ export interface SourceStat {
   apps: number;
 }
 export interface AdminCounts {
+  /** botga kirgan noyob foydalanuvchilar (jami) */
+  botUsers: number;
   chats: number;
   waitlist: number;
   ai24h: number;

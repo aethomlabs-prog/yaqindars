@@ -93,6 +93,13 @@ class FlowTest(unittest.TestCase):
         self.s = FakeSession()
         self.bot = Bot("123:TEST", session=self.s, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
         m._sub_cache.clear()
+        # /start statistikasi haqiqiy Firestore'ga yozilmasin — yozib boramiz
+        self.counted = []
+        self._orig_count = m._count_start
+        m._count_start = self.counted.append
+
+    def tearDown(self):
+        m._count_start = self._orig_count
 
     def feed(self, update: Update):
         self.loop.run_until_complete(self.dp.feed_update(self.bot, update))
@@ -178,6 +185,13 @@ class FlowTest(unittest.TestCase):
     def test_teacher_gate_continues_to_teacher(self):
         self.feed(msg(1007, m.BTN_TEACHER))
         self.assertTrue(any(b.callback_data == "sub:teacher" for b in self.buttons()))
+
+    def test_start_is_counted_for_stats(self):
+        self.feed(msg(1009, "/start"))  # obuna bo'lmagan — baribir sanaladi
+        self.s.members.add(1010)
+        self.feed(msg(1010, "/start"))
+        self.loop.run_until_complete(asyncio.sleep(0.05))  # fon vazifasi tugasin
+        self.assertEqual(sorted(self.counted), [1009, 1010])
 
     def test_help_and_admin_contact(self):
         self.feed(msg(1008, "/help"))

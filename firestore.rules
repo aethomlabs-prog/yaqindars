@@ -307,14 +307,16 @@ service cloud.firestore {
       allow read: if isAdmin();
       allow create: if date.matches('^20[0-9]{2}-[0-9]{2}-[0-9]{2}$')
         && request.resource.data.date == date
-        && request.resource.data.keys().hasOnly(['date', 'open', 'view'])
+        && request.resource.data.keys().hasOnly(['date', 'open', 'view', 'launch'])
         && request.resource.data.keys().size() == 2
         && request.resource.data.get('open', 1) == 1
-        && request.resource.data.get('view', 1) == 1;
-      allow update: if request.resource.data.diff(resource.data).affectedKeys().hasOnly(['open', 'view'])
+        && request.resource.data.get('view', 1) == 1
+        && request.resource.data.get('launch', 1) == 1;
+      allow update: if request.resource.data.diff(resource.data).affectedKeys().hasOnly(['open', 'view', 'launch'])
         && request.resource.data.diff(resource.data).affectedKeys().size() == 1
         && request.resource.data.get('open', 0) - resource.data.get('open', 0) in [0, 1]
-        && request.resource.data.get('view', 0) - resource.data.get('view', 0) in [0, 1];
+        && request.resource.data.get('view', 0) - resource.data.get('view', 0) in [0, 1]
+        && request.resource.data.get('launch', 0) - resource.data.get('launch', 0) in [0, 1];
       allow delete: if false;
     }
     match /sourceStats/{src} {
@@ -389,6 +391,9 @@ service cloud.firestore {
       allow read: if isAdmin();
       allow update, delete: if false;
     }
+
+    // Botga kirgan noyob foydalanuvchilar (bot yozadi) — admin faqat sonini ko'radi
+    match /botUsers/{id} { allow read: if isAdmin(); allow write: if false; }
 
     // Faqat server: kodlar, kuzatuv hisobi, bot holati
     match /claimCodes/{code} { allow read, write: if false; }
