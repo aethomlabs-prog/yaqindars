@@ -25,7 +25,10 @@ import {
   Copy,
   Plus,
   TrendingUp,
+  Pause,
+  Play,
   Smartphone,
+  Trash2,
   UserX,
   Users,
   X,
@@ -113,7 +116,9 @@ function CenterRow({
   busy,
   onSet,
   onPaid,
-  onVerify
+  onVerify,
+  onPause,
+  onDelete
 }: {
   c: AdminCenter;
   appsCount: number;
@@ -121,6 +126,8 @@ function CenterRow({
   onSet: (status: "approved" | "rejected", vip: boolean) => void;
   onPaid: () => void;
   onVerify: () => void;
+  onPause: () => void;
+  onDelete: () => void;
 }) {
   const free = c.groups.reduce((s, g) => s + g.freeSeats, 0);
   const ownerless = !c.ownerTgId;
@@ -138,6 +145,11 @@ function CenterRow({
           <div className="flex flex-wrap items-center gap-2">
             <span className="truncate text-headline">{clean(c.name)}</span>
             {c.vip && <VipBadge />}
+            {c.paused && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-gold-soft px-2 py-0.5 text-caption font-semibold text-gold-text">
+                <Pause size={12} aria-hidden /> Pauzada
+              </span>
+            )}
             {ownerless ? (
               <span className="inline-flex items-center gap-1 rounded-full bg-fill px-2 py-0.5 text-caption text-ink2">
                 <UserX size={12} aria-hidden /> Egasiz
@@ -174,7 +186,7 @@ function CenterRow({
           </div>
         </div>
       </div>
-      <div className="flex shrink-0 gap-2">
+      <div className="flex shrink-0 flex-wrap gap-2">
         {!c.approved ? (
           <>
             <Button kind="gray" size="md" disabled={busy} onClick={() => onSet("rejected", false)}>
@@ -206,6 +218,14 @@ function CenterRow({
             </Button>
           </>
         )}
+        {c.approved && (
+          <Button kind={c.paused ? "green" : "gray"} size="md" disabled={busy} onClick={onPause}>
+            {c.paused ? <Play size={17} aria-hidden /> : <Pause size={17} aria-hidden />} {c.paused ? "Davom ettirish" : "Pauza"}
+          </Button>
+        )}
+        <Button kind="gray" size="md" disabled={busy} onClick={onDelete}>
+          <Trash2 size={17} className="text-red-text" aria-hidden /> O‘chirish
+        </Button>
       </div>
     </div>
   );
@@ -229,7 +249,7 @@ export default function AdminApp() {
   const [busyId, setBusyId] = useState<string | null>(null);
   // filtrlar
   const [cq, setCq] = useState("");
-  const [cf, setCf] = useState<"all" | "pending" | "approved" | "vip" | "overdue" | "ownerless">("all");
+  const [cf, setCf] = useState<"all" | "pending" | "approved" | "vip" | "overdue" | "ownerless" | "paused">("all");
   const [quickOpen, setQuickOpen] = useState(false);
   const [aq, setAq] = useState("");
   const [af, setAf] = useState<AppStatus | "all">("all");
@@ -390,6 +410,42 @@ export default function AdminApp() {
     }
   };
 
+  const pause = async (c: AdminCenter) => {
+    if (!api) return;
+    const on = !c.paused;
+    if (!confirm(on ? `«${clean(c.name)}» vaqtincha to‘xtatilsinmi? Xaritada va qidiruvda ko‘rinmaydi, ma’lumotlari saqlanadi.` : `«${clean(c.name)}» yana ko‘rinsinmi?`)) return;
+    setBusyId(c.id);
+    try {
+      await api.setPaused(c, on);
+      haptic.success();
+      showToast(on ? "Pauzaga qo‘yildi — xaritada ko‘rinmaydi" : "Davom ettirildi — xaritada yana ko‘rinadi", "ok");
+      setCenters((cs) => cs!.map((x) => (x.id === c.id ? { ...x, paused: on } : x)));
+    } catch (e) {
+      console.error(e);
+      showToast("Saqlanmadi (ruxsat yoki internet)", "error");
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const remove = async (c: AdminCenter) => {
+    if (!api) return;
+    const typed = prompt(`«${clean(c.name)}» BUTUNLAY o‘chiriladi: rasmlar, arizalar, chatlar ham. Qaytarib bo‘lmaydi.\n\nTasdiqlash uchun «ochir» deb yozing:`);
+    if ((typed ?? "").trim().toLowerCase().replace(/[‘'`]/g, "") !== "ochir") return;
+    setBusyId(c.id);
+    try {
+      await api.deleteCenter(c);
+      haptic.success();
+      showToast("O‘chirilmoqda — natija botda keladi", "ok");
+      setCenters((cs) => cs!.filter((x) => x.id !== c.id));
+    } catch (e) {
+      console.error(e);
+      showToast("O‘chirib bo‘lmadi (ruxsat yoki internet)", "error");
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const verify = async (c: AdminCenter) => {
     if (!api) return;
     const on = !c.verified;
@@ -429,7 +485,7 @@ export default function AdminApp() {
   const filteredCenters = useMemo(() => {
     const q = cq.trim().toLowerCase();
     return (centers ?? [])
-      .filter((c) => (cf === "pending" ? !c.approved : cf === "approved" ? c.approved : cf === "vip" ? c.vip : cf === "overdue" ? c.approved && !!c.ownerTgId && billingOf(c).state === "overdue" : cf === "ownerless" ? !c.ownerTgId : true))
+      .filter((c) => (cf === "pending" ? !c.approved : cf === "approved" ? c.approved : cf === "vip" ? c.vip : cf === "overdue" ? c.approved && !!c.ownerTgId && billingOf(c).state === "overdue" : cf === "ownerless" ? !c.ownerTgId : cf === "paused" ? !!c.paused : true))
       .filter((c) => !q || c.name.toLowerCase().includes(q) || c.address.toLowerCase().includes(q) || (c.ownerUsername ?? "").toLowerCase().includes(q))
       .sort((a, b) => Number(a.approved) - Number(b.approved) || b.createdMs - a.createdMs);
   }, [centers, cq, cf]);
@@ -579,7 +635,7 @@ export default function AdminApp() {
                 <Card title={`Tasdiqlash navbati · ${stats.pending.length}`}>
                   <div className="space-y-2.5">
                     {stats.pending.map((c) => (
-                      <CenterRow key={c.id} c={c} appsCount={appsByCenter.get(c.id) ?? 0} busy={busyId === c.id} onSet={(st, vip) => setCenter(c, st, vip)} onPaid={() => markPaid(c)} onVerify={() => verify(c)} />
+                      <CenterRow key={c.id} c={c} appsCount={appsByCenter.get(c.id) ?? 0} busy={busyId === c.id} onSet={(st, vip) => setCenter(c, st, vip)} onPaid={() => markPaid(c)} onVerify={() => verify(c)} onPause={() => pause(c)} onDelete={() => remove(c)} />
                     ))}
                   </div>
                 </Card>
@@ -716,7 +772,8 @@ export default function AdminApp() {
                       ["approved", `Tasdiqlangan ${stats.approved}`],
                       ["vip", `VIP ${stats.vip}`],
                       ["overdue", `Muddati o‘tgan ${stats.overdue.length}`],
-                      ["ownerless", `Egasiz ${stats.ownerless}`]
+                      ["ownerless", `Egasiz ${stats.ownerless}`],
+                      ["paused", `Pauzada ${(centers ?? []).filter((c) => c.paused).length}`]
                     ] as const
                   ).map(([k, l]) => (
                     <Chip key={k} active={cf === k} onClick={() => setCf(k)}>
@@ -727,7 +784,7 @@ export default function AdminApp() {
               </div>
               <div className="space-y-2.5">
                 {filteredCenters.length ? (
-                  filteredCenters.map((c) => <CenterRow key={c.id} c={c} appsCount={appsByCenter.get(c.id) ?? 0} busy={busyId === c.id} onSet={(st, vip) => setCenter(c, st, vip)} onPaid={() => markPaid(c)} onVerify={() => verify(c)} />)
+                  filteredCenters.map((c) => <CenterRow key={c.id} c={c} appsCount={appsByCenter.get(c.id) ?? 0} busy={busyId === c.id} onSet={(st, vip) => setCenter(c, st, vip)} onPaid={() => markPaid(c)} onVerify={() => verify(c)} onPause={() => pause(c)} onDelete={() => remove(c)} />)
                 ) : (
                   <EmptyState kind="search" text="Bu filtr bo‘yicha markaz yo‘q" />
                 )}

@@ -33,6 +33,8 @@ export interface OwnerCenter extends Center {
   claimedMs?: number | null;
   /** to‘lov 7+ kun kechikkani uchun xaritadan yashirilgan */
   hidden?: boolean;
+  /** admin vaqtincha to‘xtatgan (pauza) — xaritada ko‘rinmaydi, ma’lumot saqlanadi */
+  paused?: boolean;
 }
 
 /** Kabinetda tahrirlanadigan profil maydonlari */
@@ -112,6 +114,10 @@ export interface AdminApi {
   loadSources(): Promise<SourceStat[]>;
   /** 14+ kun yangilanmagan markaz egalariga bot orqali eslatma */
   remindStale(): Promise<void>;
+  /** Pauza: vaqtincha yashirish / qayta ko‘rsatish */
+  setPaused(c: AdminCenter, on: boolean): Promise<void>;
+  /** Markazni butunlay o‘chirish (rasmlar, arizalar, chatlar bilan) — bot bajaradi */
+  deleteCenter(c: AdminCenter): Promise<void>;
   /** «✓ Tasdiqlangan» belgisini qo‘yish / olish */
   setVerified(c: AdminCenter, on: boolean): Promise<void>;
   /** Tez qo‘shish: egasiz markaz (source: "admin", claimed: false) — yangi ID */

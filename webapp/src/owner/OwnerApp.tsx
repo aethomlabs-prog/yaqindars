@@ -317,9 +317,9 @@ export default function OwnerApp() {
                 <Button kind="tinted" size="md" className="mt-3 w-full" onClick={() => (haptic.light(), setEditKey((k) => k + 1))}>
                   <Pencil size={16} aria-hidden /> Profilni tahrirlash · rasmlar
                 </Button>
-                <div className={`mt-1.5 inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-caption ${center.hidden ? "bg-red-soft text-red-text" : center.approved ? "bg-green-soft text-green-text" : "bg-gold-soft text-gold-text"}`}>
-                  {center.hidden ? <EyeOff size={13} aria-hidden /> : center.approved ? <Check size={13} strokeWidth={3} aria-hidden /> : <Hourglass size={13} aria-hidden />}
-                  {center.hidden ? "Xaritadan yashirilgan" : center.approved ? "Xaritada ko‘rinmoqda" : "Admin tekshiruvida"}
+                <div className={`mt-1.5 inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-caption ${center.hidden || center.paused ? "bg-red-soft text-red-text" : center.approved ? "bg-green-soft text-green-text" : "bg-gold-soft text-gold-text"}`}>
+                  {center.hidden || center.paused ? <EyeOff size={13} aria-hidden /> : center.approved ? <Check size={13} strokeWidth={3} aria-hidden /> : <Hourglass size={13} aria-hidden />}
+                  {center.paused ? "Admin vaqtincha to‘xtatgan — xaritada ko‘rinmaydi" : center.hidden ? "Xaritadan yashirilgan" : center.approved ? "Xaritada ko‘rinmoqda" : "Admin tekshiruvida"}
                 </div>
                 {center.tariff && (
                   <div className="tnum mt-2 text-footnote text-ink2">

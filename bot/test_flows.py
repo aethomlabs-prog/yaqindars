@@ -217,6 +217,64 @@ class FlowTest(unittest.TestCase):
             m.ADMIN_IDS.clear()
             m.ADMIN_IDS.update(orig_ids)
 
+    def test_teacher_has_inline_register_and_guide(self):
+        self.s.members.add(1011)
+
+        async def no_centers(uid):
+            return []
+        orig = m.owner_centers
+        m.owner_centers = no_centers
+        try:
+            self.feed(msg(1011, m.BTN_TEACHER))
+        finally:
+            m.owner_centers = orig
+        sent = self.sent()[-1]
+        self.assertIn(m.GUIDE_URL, sent.text)
+        self.assertLess(len(sent.text), 260)  # qisqa
+        btns = self.buttons()
+        self.assertTrue(any(b.web_app and b.web_app.url == m.REGISTER_URL for b in btns))  # inline, reply emas
+        self.assertTrue(any(b.url == m.GUIDE_URL for b in btns))
+        self.assertIsInstance(sent.reply_markup, m.InlineKeyboardMarkup)
+        self.assert_valid_buttons()
+
+    def _run_registration(self, init_data: str):
+        updates, calls = [], []
+
+        class Ref:
+            id = "r1"
+            def update(self, patch):
+                updates.append(patch)
+
+        async def fake_claim(ref, check, patch):
+            return {"status": "pending", "initData": init_data, "payload": "{}"}
+
+        async def fake_register(bot, user, raw):
+            calls.append((user.id, raw))
+            return True, "qabul qilindi"
+        oc, orr = m.claim_if, m.register_center
+        m.claim_if, m.register_center = fake_claim, fake_register
+        try:
+            self.loop.run_until_complete(m.process_registration_doc(self.bot, Ref()))
+        finally:
+            m.claim_if, m.register_center = oc, orr
+        return updates[-1], calls
+
+    def test_inline_registration_rejects_forged_initdata(self):
+        upd, calls = self._run_registration("user=%7B%22id%22%3A1%7D&hash=soxta")
+        self.assertEqual(upd["status"], "error")
+        self.assertEqual(calls, [])
+
+    def test_inline_registration_with_valid_initdata(self):
+        import hashlib, hmac, json, time
+        from urllib.parse import urlencode
+        fields = {"auth_date": str(int(time.time())), "query_id": "AAE", "user": json.dumps({"id": 777001, "first_name": "Ali"})}
+        check = "\n".join(f"{k}={v}" for k, v in sorted(fields.items()))
+        secret = hmac.new(b"WebAppData", m.BOT_TOKEN.encode(), hashlib.sha256).digest()
+        fields["hash"] = hmac.new(secret, check.encode(), hashlib.sha256).hexdigest()
+        upd, calls = self._run_registration(urlencode(fields))
+        self.assertEqual(upd["status"], "done")
+        self.assertEqual(calls, [(777001, "{}")])
+
     def test_help_and_admin_contact(self):
         self.feed(msg(1008, "/help"))
         self.assertTrue(self.sent())

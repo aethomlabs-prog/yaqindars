@@ -125,3 +125,22 @@ describe("statistika", () => {
     await assertFails(getDocs(collection(db, "botUsers")));
   });
 });
+
+describe("ro'yxatdan o'tish va admin amallari", () => {
+  test("registrations: o'z uid nomidan yozadi va o'qiydi, boshqalar yo'q", async () => {
+    const base = { payload: "{}", initData: "x=1", status: "pending", createdAt: serverTimestamp() };
+    await assertSucceeds(setDoc(doc(anon("parent1"), "registrations/r1"), { ...base, uid: "parent1" }));
+    await assertFails(setDoc(doc(anon("parent1"), "registrations/r2"), { ...base, uid: "parent2" }));
+    await assertFails(setDoc(doc(anon("parent1"), "registrations/r3"), { ...base, uid: "parent1", status: "done" }));
+    await assertSucceeds(getDoc(doc(anon("parent1"), "registrations/r1")));
+    await assertFails(getDoc(doc(anon("parent2"), "registrations/r1")));
+  });
+  test("markazni o'chirish so'rovi — faqat admin; pauzani egasi olib tashlay olmaydi", async () => {
+    const req = { type: "deleteCenter", centerId: "pub", status: "pending", createdAt: serverTimestamp() };
+    await assertSucceeds(setDoc(doc(admin(), "botRequests/d1"), { ...req, tgId: 777 }));
+    await assertFails(setDoc(doc(owner(), "botRequests/d2"), { ...req, tgId: 1 }));
+    await env.withSecurityRulesDisabled((ctx) => updateDoc(doc(ctx.firestore(), "centers/pub"), { paused: true }));
+    await assertFails(updateDoc(doc(owner(), "centers/pub"), { paused: false, updatedAt: serverTimestamp() }));
+    await assertSucceeds(updateDoc(doc(admin(), "centers/pub"), { paused: false }));
+  });
+});

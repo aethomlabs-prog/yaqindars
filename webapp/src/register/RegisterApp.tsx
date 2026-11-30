@@ -13,7 +13,7 @@ import { SUBJECTS } from "../lib/match";
 import { haptic, inTelegram, tg, tgUser, useBackHandler, useMainButton } from "../lib/telegram";
 import { DAYS, type Day, type Group, type Teacher } from "../lib/types";
 import { useApp } from "../store/app";
-import { PRICES, TRIAL_DAYS, tariffPrice } from "../../config";
+import { FIREBASE_CONFIG, PRICES, TRIAL_DAYS, tariffPrice } from "../../config";
 import { buildPayload, byteSize, DAY_FULL, EMPTY_DRAFT, MAX_BYTES, TARIFFS, type Draft, type Tariff } from "./payload";
 
 const MapPicker = lazy(() => import("../screens/map/MapPicker"));
@@ -290,6 +290,8 @@ export default function RegisterApp() {
   const [teacherEdit, setTeacherEdit] = useState<{ open: boolean; idx: number | null; key: number }>({ open: false, idx: null, key: 0 });
   const [picked, setPicked] = useState(!!d.pos);
   const [sent, setSent] = useState(false);
+  /** inline tugmadan yuborish holati (Firestore orqali) */
+  const [result, setResult] = useState<{ status: "sending" | "done" | "error"; text: string } | null>(null);
   const userPos = useApp((s) => s.userPos);
   const locate = useApp((s) => s.locate);
   const showToast = useApp((s) => s.showToast);
@@ -347,6 +349,29 @@ export default function RegisterApp() {
         /* private rejim */
       }
       tg.sendData(payload); // Telegram Mini App’ni o‘zi yopadi, bot javob yozadi
+    } else if (inTelegram && FIREBASE_CONFIG) {
+      // Inline tugmadan ochilgan — sendData ishlamaydi: Firestore orqali, bot initData imzosini tekshiradi
+      setResult({ status: "sending", text: "" });
+      import("../lib/firebaseBackend")
+        .then((fb) => fb.submitRegistration(payload))
+        .then((r) => {
+          if (r.ok) {
+            try {
+              localStorage.removeItem(KEY);
+            } catch {
+              /* private rejim */
+            }
+          }
+          setResult({ status: r.ok ? "done" : "error", text: r.text });
+          if (r.ok) haptic.success();
+          else haptic.error();
+        })
+        .catch(() =>
+          setResult({
+            status: "error",
+            text: "Yuborib bo‘lmadi. Botda /markaz yozing va pastdagi «📝 Markazni qo‘shish» tugmasi orqali yuboring — kiritganlaringiz saqlangan."
+          })
+        );
     } else {
       setSent(true);
     }
@@ -366,6 +391,44 @@ export default function RegisterApp() {
   useBackHandler(i > 0 && !sent, () => go(i - 1));
   const nextText = step === "review" ? "Yuborish" : step === "teachers" && !d.teachers.length ? "Keyinroq qo‘shaman" : "Davom etish";
   useMainButton({ visible: inTelegram && !sent, text: nextText, onClick: next });
+
+  if (result)
+    return (
+      <div className="flex h-full flex-col items-center justify-center px-8 text-center" style={{ height: "var(--vh)" }}>
+        {result.status === "sending" ? (
+          <>
+            <span className="app-busy" aria-label="Yuborilmoqda">
+              <i />
+              <i />
+              <i />
+            </span>
+            <h1 className="mt-4 text-title">Yuborilmoqda…</h1>
+          </>
+        ) : (
+          <>
+            <div style={{ animation: "yd-pop .45s var(--yd-spring) both" }}>
+              <CheckCircle2 size={76} strokeWidth={1.5} className={result.status === "done" ? "text-green" : "text-red-text"} />
+            </div>
+            <h1 className="mt-4 text-title">{result.status === "done" ? "Qabul qilindi!" : "Yuborilmadi"}</h1>
+            <p className="mt-2 text-subhead text-ink2">
+              {result.text || (result.status === "done" ? "Admin tekshirgach markazingiz xaritada ko‘rinadi." : "")}
+              {result.status === "done" ? " Batafsil — botda." : ""}
+            </p>
+            <div className="mt-6 w-full max-w-[320px] space-y-2">
+              {result.status === "error" ? (
+                <Button className="w-full" onClick={() => setResult(null)}>
+                  Qayta urinish
+                </Button>
+              ) : (
+                <Button className="w-full" onClick={() => tg?.close?.()}>
+                  Botga qaytish
+                </Button>
+              )}
+            </div>
+          </>
+        )}
+      </div>
+    );
 
   if (sent)
     return (

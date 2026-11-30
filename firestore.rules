@@ -23,7 +23,7 @@ service cloud.firestore {
     function protectedCenterKeys() {
       return ['approved', 'vip', 'tariff', 'verified', 'verifiedAt', 'paidUntil', 'hidden', 'hiddenAt', 'ownerUids', 'ownerTgId',
               'ownerUsername', 'claimed', 'claimedAt', 'claimedVia', 'status', 'approvedBy', 'ratingSum', 'ratingCount', 'source',
-              'createdAt', 'addedBy', 'billingReminded', 'lastReminderAt'];
+              'createdAt', 'addedBy', 'billingReminded', 'lastReminderAt', 'paused', 'pausedAt'];
     }
     function validPhone(p) { return p is string && p.matches('^\\+998[0-9]{9}$'); }
     function validCenterFields(d) {
@@ -383,12 +383,33 @@ service cloud.firestore {
         && ownsCenter(request.resource.data.centerId)
         && request.resource.data.status == 'pending'
         && request.resource.data.createdAt == request.time;
+      // Admin paneldan markazni butunlay o'chirish — bot (Admin SDK) bajaradi
+      allow create: if isAdmin() && isTg(request.resource.data.tgId)
+        && request.resource.data.keys().hasOnly(['type', 'centerId', 'tgId', 'status', 'createdAt'])
+        && request.resource.data.type == 'deleteCenter'
+        && request.resource.data.centerId is string && request.resource.data.centerId.size() > 0 && request.resource.data.centerId.size() <= 64
+        && request.resource.data.status == 'pending'
+        && request.resource.data.createdAt == request.time;
       allow create: if isAdmin() && isTg(request.resource.data.tgId)
         && request.resource.data.keys().hasOnly(['type', 'tgId', 'status', 'createdAt'])
         && request.resource.data.type == 'remindStale'
         && request.resource.data.status == 'pending'
         && request.resource.data.createdAt == request.time;
       allow read: if isAdmin();
+      allow update, delete: if false;
+    }
+
+    // Ro'yxatdan o'tish inline tugmadan ochilganda: ilova ma'lumot + Telegram initData yozadi,
+    // bot imzoni tekshirib markazni yaratadi va natijani shu hujjatga yozadi. Faqat o'zi o'qiydi.
+    match /registrations/{id} {
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['uid', 'payload', 'initData', 'status', 'createdAt'])
+        && request.resource.data.uid == me()
+        && request.resource.data.payload is string && request.resource.data.payload.size() > 0 && request.resource.data.payload.size() <= 4096
+        && request.resource.data.initData is string && request.resource.data.initData.size() > 0 && request.resource.data.initData.size() <= 4096
+        && request.resource.data.status == 'pending'
+        && request.resource.data.createdAt == request.time;
+      allow read: if signedIn() && resource.data.uid == me();
       allow update, delete: if false;
     }
 

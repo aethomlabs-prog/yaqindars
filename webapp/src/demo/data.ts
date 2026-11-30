@@ -137,7 +137,7 @@ const BASE_CENTERS: Center[] = [
   }),
   // Admin tez qo‘shgan, egasi hali ulanmagan markaz (kun/vaqt noma’lum)
   c({
-    id: "demo12", name: "Namuna: Zukko o‘quv markazi", address: "Xaritada ko‘rsatilgan", lat: 40.3625, lng: 71.2765,
+    id: "demo13", name: "Namuna: Zukko o‘quv markazi", address: "Xaritada ko‘rsatilgan", lat: 40.3625, lng: 71.2765,
     phone: "+998900000014", vip: false, rating: null, daysOld: 12, claimed: false, amenities: [],
     groups: [
       { subject: "Ingliz tili", days: [], time: "", price: 220000, freeSeats: 0 },

@@ -180,7 +180,7 @@ const centersQuery = (db: Firestore) => query(collection(db, "centers"), where("
 const toCenters = (docs: { id: string; data: () => DocumentData }[]) =>
   docs
     .map((d) => [d.data(), d.id] as const)
-    .filter(([x]) => x.hidden !== true)
+    .filter(([x]) => x.hidden !== true && x.paused !== true)
     .map(([x, id]) => toCenter(id, x))
     .filter((c) => Number.isFinite(c.lat) && Number.isFinite(c.lng));
 
@@ -216,6 +216,36 @@ function countVisit(db: Firestore) {
   } catch {
     /* xususiy rejim — hisoblanmaydi */
   }
+}
+
+/** Ro‘yxatdan o‘tish INLINE tugmadan ochilganda (sendData ishlamaydi): ma’lumot registrations ga yoziladi,
+ * bot Telegram imzosini (initData) tekshirib markazni yaratadi va natijani shu hujjatga yozadi. */
+export async function submitRegistration(payload: string): Promise<{ ok: boolean; text: string }> {
+  const { app, db } = getDb();
+  const auth = getAuth(app);
+  await auth.authStateReady();
+  const user = auth.currentUser ?? (await signInAnonymously(auth)).user;
+  const ref = await addDoc(collection(db, "registrations"), { uid: user.uid, payload, initData, status: "pending", createdAt: serverTimestamp() });
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (v: { ok: boolean; text: string }) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      unsub();
+      resolve(v);
+    };
+    // Bot sekin bo‘lsa ham ma’lumot saqlangan — bot keyin qayta ishlaydi va Telegram’da yozadi
+    const timer = setTimeout(() => finish({ ok: true, text: "Yuborildi — bot tez orada Telegram’da javob yozadi." }), 30000);
+    const unsub = onSnapshot(
+      ref,
+      (s) => {
+        const x = s.data();
+        if (x?.status === "done" || x?.status === "error") finish({ ok: x.status === "done", text: String(x.message ?? "") });
+      },
+      () => finish({ ok: true, text: "Yuborildi — bot tez orada Telegram’da javob yozadi." })
+    );
+  });
 }
 
 export async function createFirebaseBackend(): Promise<Backend> {
@@ -258,7 +288,8 @@ export async function createFirebaseBackend(): Promise<Backend> {
                     createdMs: ms(x.createdAt),
                     paidUntilMs: ms(x.paidUntil) || null,
                     claimedMs: ms(x.claimedAt) || null,
-                    hidden: x.hidden === true
+                    hidden: x.hidden === true,
+                    paused: x.paused === true
                   };
                 })
               ),
@@ -334,7 +365,8 @@ export async function createFirebaseBackend(): Promise<Backend> {
               createdMs: ms(x.createdAt),
               paidUntilMs: ms(x.paidUntil) || null,
               claimedMs: ms(x.claimedAt) || null,
-              hidden: x.hidden === true
+              hidden: x.hidden === true,
+              paused: x.paused === true
             };
           });
         },
@@ -367,6 +399,13 @@ export async function createFirebaseBackend(): Promise<Backend> {
           // To‘lov qabul qilindi — yashirilgan bo‘lsa darhol xaritaga qaytadi
           await updateDoc(doc(db, "centers", c.id), { paidUntil: Timestamp.fromMillis(until), updatedAt: serverTimestamp(), ...(c.hidden ? { hidden: false } : {}) });
           return until;
+        },
+        async setPaused(c, on) {
+          await updateDoc(doc(db, "centers", c.id), { paused: on, pausedAt: on ? serverTimestamp() : null, updatedAt: serverTimestamp() });
+        },
+        async deleteCenter(c) {
+          // Admin SDK bilan bot o'chiradi: markaz + rasmlar, arizalar, chatlar, statistika
+          await addDoc(collection(db, "botRequests"), { type: "deleteCenter", centerId: c.id, tgId, status: "pending", createdAt: serverTimestamp() });
         },
         async setVerified(c, on) {
           await updateDoc(doc(db, "centers", c.id), { verified: on, verifiedAt: on ? serverTimestamp() : null, updatedAt: serverTimestamp() });

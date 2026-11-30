@@ -125,6 +125,8 @@ from aiogram.types import (  # noqa: E402
     InlineKeyboardButton,
     InlineKeyboardMarkup,
     KeyboardButton,
+    LinkPreviewOptions,
+    User,
     MenuButtonWebApp,
     Message,
     ReplyKeyboardMarkup,
@@ -621,12 +623,16 @@ async def menu_teacher(message: Message, state: FSMContext, bot: Bot):
         return
     docs = await owner_centers(message.from_user.id)
     if not docs:
+        kb = InlineKeyboardMarkup(inline_keyboard=[
+            [ibtn("📝 Markazni qo‘shish", REGISTER_URL, "success")],
+            [ubtn("🎬 Qo‘llanmani ko‘rish", GUIDE_URL, "primary")],
+        ])
         await message.answer(
             "🎓 <b>Ta’lim beruvchi bo‘lib kirish</b>\n\n"
-            "Siz hali markaz yoki repetitor sifatida ro‘yxatdan o‘tmagansiz.\n"
-            f"{TARIFF_TEXT}\n\n"
-            "Pastdagi <b>«📝 Markazni qo‘shish»</b> tugmasini bosing — 3–5 daqiqa.",
-            reply_markup=register_keyboard(),
+            f"Markaz yoki repetitor sifatida 3–5 daqiqada qo‘shiling — birinchi {TRIAL_DAYS} kun bepul.\n\n"
+            f"🎬 Qo‘llanma: {GUIDE_URL}",
+            reply_markup=kb,
+            link_preview_options=LinkPreviewOptions(is_disabled=True),
         )
         return
     kb = InlineKeyboardMarkup(inline_keyboard=[[ibtn("🎓 Kabinetni ochish", OWNER_URL, "primary")]])
@@ -641,6 +647,7 @@ async def menu_teacher(message: Message, state: FSMContext, bot: Bot):
 # ---------------- Admin bilan bog'lanish ----------------
 # Admin kontaktlari («💬 Admin bilan bog'lanish»)
 ADMIN_TG = "NOZIMJONS"
+GUIDE_URL = "https://youtu.be/J7YzHbMdqUk"  # markaz ochish bo'yicha video qo'llanma
 ADMIN_PHONE = "+998 90 389 21 26"
 
 
@@ -774,28 +781,28 @@ async def markaz(message: Message, state: FSMContext, bot: Bot):
 
 @router.message(F.web_app_data)
 async def on_register_app(message: Message, state: FSMContext, bot: Bot):
-    """Ro'yxatdan o'tish Mini App'idan kelgan ma'lumot.
-    Telegram jo'natuvchini kafolatlaydi, mazmunini esa parse_registration tekshiradi."""
+    """Ro'yxatdan o'tish Mini App'idan (pastki tugma, sendData). Telegram jo'natuvchini kafolatlaydi."""
     await state.clear()
+    await register_center(bot, message.from_user, message.web_app_data.data)
+
+
+async def register_center(bot: Bot, user, raw: str) -> tuple[bool, str]:
+    """Markazni yaratadi va egasiga hamda adminga yozadi. (muvaffaqiyat, qisqa natija matni) qaytaradi.
+    Ikki yo'l: pastki tugma (sendData) va inline tugma (registrations hujjati, initData tekshirilgan)."""
+    chat = user.id
     try:
-        data = parse_registration(message.web_app_data.data)
+        data = parse_registration(raw)
     except RegError as e:
-        return await message.answer(
-            f"⚠️ Ma’lumotda xato: {escape(str(e))}.\nTugmani qayta bosing — kiritganlaringiz saqlangan.",
-            reply_markup=register_keyboard(),
-        )
-    user = message.from_user
+        await bot.send_message(chat, f"⚠️ Ma’lumotda xato: {escape(str(e))}.\nOynani qayta oching — kiritganlaringiz saqlangan.",
+                               reply_markup=main_menu())
+        return False, f"Ma’lumotda xato: {e}"
     existing = [as_dict(c) for c in await owner_centers(user.id)]
     if len(existing) >= 5:
-        return await message.answer(
-            "Bitta akkauntga 5 tadan ortiq markaz qo‘shib bo‘lmaydi. Admin bilan bog‘laning.",
-            reply_markup=main_menu(),
-        )
+        await bot.send_message(chat, "Bitta akkauntga 5 tadan ortiq markaz qo‘shib bo‘lmaydi. Admin bilan bog‘laning.", reply_markup=main_menu())
+        return False, "5 tadan ortiq markaz qo‘shib bo‘lmaydi"
     if any(c.get("name") == data["name"] and not c.get("approved") for c in existing):
-        return await message.answer(
-            "Bu markaz allaqachon yuborilgan va admin tekshiruvida. Panel: /markaz",
-            reply_markup=main_menu(),
-        )
+        await bot.send_message(chat, "Bu markaz allaqachon yuborilgan va admin tekshiruvida. Panel: /markaz", reply_markup=main_menu())
+        return False, "Bu markaz allaqachon yuborilgan va admin tekshiruvida"
 
     doc = {
         **data,
@@ -810,15 +817,54 @@ async def on_register_app(message: Message, state: FSMContext, bot: Bot):
     }
     _, ref = await asyncio.to_thread(CENTERS.add, doc)
     tariff_name = "VIP" if data["tariff"] == "vip" else "Oddiy"
-    await message.answer(
+    await bot.send_message(
+        chat,
         f"✅ <b>{escape(data['name'])}</b> qabul qilindi!\n"
         f"Tarif: {tariff_name} — {fmt_sum(tariff_price(data.get('kind'), data['tariff']))}/oy, birinchi {TRIAL_DAYS} kun bepul.\n\n"
         "Admin tekshirgach (odatda 1 kun ichida) markazingiz xaritada ko‘rinadi. "
         "Bo‘sh joylar va narxlarni quyidagi panelda boshqarasiz:",
         reply_markup=main_menu(),
     )
-    await send_panel(message, ref.id)
+    snap = await get_center(ref.id)
+    if snap:
+        text, kb = panel(ref.id, as_dict(snap))
+        await bot.send_message(chat, text, reply_markup=kb)
     await notify_admins_new_center(bot, ref.id, doc, user)
+    return True, f"«{data['name']}» qabul qilindi — admin tekshiradi"
+
+
+# Inline tugmadan ochilgan ro'yxatdan o'tish oynasi sendData qila olmaydi — ma'lumotni registrations/{id} ga
+# yozadi (Telegram initData bilan). Bot imzoni tekshirib, yuqoridagi register_center ni chaqiradi.
+REGISTRATIONS = db.collection("registrations")
+
+
+async def process_registration_doc(bot: Bot, ref):
+    reg = await claim_if(ref, lambda d: d.get("status") == "pending", {"status": "processing"})
+    if not reg:
+        return
+    status, text = "error", "Xatolik yuz berdi. Qayta urinib ko‘ring."
+    try:
+        u = validate_init_data(str(reg.get("initData") or ""), BOT_TOKEN)
+        if not u:
+            text = "Telegram tasdig‘i eskirgan — oynani yopib, qayta oching."
+        else:
+            user = User(id=int(u["id"]), is_bot=False, first_name=str(u.get("first_name") or ""),
+                        last_name=u.get("last_name"), username=u.get("username"))
+            ok, text = await register_center(bot, user, str(reg.get("payload") or ""))
+            status = "done" if ok else "error"
+    except Exception:  # noqa: BLE001
+        log.exception("Ro'yxatdan o'tish %s", ref.id)
+    await asyncio.to_thread(ref.update, {"status": status, "message": text[:300], "initData": firestore.DELETE_FIELD,
+                                         "doneAt": firestore.SERVER_TIMESTAMP})
+
+
+def start_registration_watcher(bot: Bot, loop: asyncio.AbstractEventLoop):
+    def on_snapshot(_docs, changes, _read_time):
+        for ch in changes:
+            if ch.type.name == "ADDED":
+                asyncio.run_coroutine_threadsafe(process_registration_doc(bot, ch.document.reference), loop)
+
+    return REGISTRATIONS.where(filter=FieldFilter("status", "==", "pending")).on_snapshot(on_snapshot)
 
 
 async def notify_admins_new_center(bot: Bot, cid: str, data: dict, user):
@@ -2496,7 +2542,16 @@ async def process_bot_request(bot: Bot, ref):
         return
     status = "done"
     try:
-        if req.get("type") == "remindStale":
+        if req.get("type") == "deleteCenter":
+            cid = str(req.get("centerId") or "")
+            if not is_admin(int(req.get("tgId") or 0)) or not cid or "/" in cid:
+                status = "error"
+            else:
+                snap = await get_center(cid)
+                name = clean_name(as_dict(snap).get("name")) if snap else cid
+                counts = await asyncio.to_thread(delete_center_everything, cid)
+                await notify_admins(bot, f"🗑 <b>{escape(name)}</b> o‘chirildi (admin paneldan).\n{escape(str(counts))}")
+        elif req.get("type") == "remindStale":
             if not is_admin(int(req.get("tgId") or 0)):
                 status = "error"
             else:
@@ -2524,6 +2579,33 @@ def start_botreq_watcher(bot: Bot, loop: asyncio.AbstractEventLoop):
                 asyncio.run_coroutine_threadsafe(process_bot_request(bot, ch.document.reference), loop)
 
     return BOT_REQS.where(filter=FieldFilter("status", "==", "pending")).on_snapshot(on_snapshot)
+
+
+def _wipe(ref) -> int:
+    n = 0
+    for sub in ref.collections():
+        for d in sub.stream():
+            n += _wipe(d.reference)
+    ref.delete()
+    return n + 1
+
+
+def delete_center_everything(cid: str) -> dict:
+    """Markaz va unga tegishli hamma narsa: rasmlar, arizalar, chatlar, statistika, baholar, shikoyatlar, so'rovlar."""
+    out = {"markaz": _wipe(CENTERS.document(cid))}
+    for col in ("applications", "chats", "centerStats", "ratings", "reports", "botRequests", "waitlist", "claimRequests"):
+        n = 0
+        for d in db.collection(col).where(filter=FieldFilter("centerId", "==", cid)).stream():
+            if col == "botRequests" and (d.to_dict() or {}).get("type") == "deleteCenter":
+                continue  # shu so'rovning o'zi
+            n += _wipe(d.reference)
+        if n:
+            out[col] = n
+    src = db.collection("sourceStats").document(f"c_{cid}")
+    if src.get().exists:
+        src.delete()
+    log.info("Markaz o'chirildi (%s): %s", cid, out)
+    return out
 
 
 STALE_AFTER = timedelta(days=14)
@@ -2651,7 +2733,7 @@ def _watch_claim_txn(transaction, w_ref, daily_ref, key: str) -> bool:
 
 async def notify_watches(bot: Bot, cid: str, gi: int, center: dict):
     """Guruhda bo'sh joy paydo bo'ldi — mos saqlangan qidiruvlar egalariga xabar."""
-    if center.get("hidden"):
+    if center.get("hidden") or center.get("paused"):
         return
     try:
         g = (center.get("groups") or [])[gi]
@@ -2807,7 +2889,7 @@ async def inline_centers() -> list[dict]:
     items = []
     for s in snaps:
         c = as_dict(s)
-        if c.get("hidden"):
+        if c.get("hidden") or c.get("paused"):
             continue
         items.append({"id": s.id, "name": clean_name(c.get("name")), "groups": c.get("groups") or [], "vip": bool(c.get("vip")),
                       "photoUrl": c.get("photoUrl"), "address": c.get("address", ""),
@@ -3061,6 +3143,7 @@ async def main():
         "markaz tasdiqlash": lambda: start_approval_watcher(bot, loop),
         "egallash so'rovlari": lambda: start_claim_watcher(bot, loop),
         "bot so'rovlari (QR)": lambda: start_botreq_watcher(bot, loop),
+        "ro'yxatdan o'tish (inline)": lambda: start_registration_watcher(bot, loop),
         "shikoyatlar": lambda: start_report_watcher(bot, loop),
     }
     if GROQ_API_KEY:

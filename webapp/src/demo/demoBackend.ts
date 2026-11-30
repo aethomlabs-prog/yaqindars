@@ -197,6 +197,14 @@ export function createDemoBackend(): Backend {
       if (x) x.paidUntilMs = until;
       return until;
     },
+    async setPaused(c, on) {
+      const x = adminCenters.find((y) => y.id === c.id);
+      if (x) x.paused = on;
+    },
+    async deleteCenter(c) {
+      const i = adminCenters.findIndex((y) => y.id === c.id);
+      if (i >= 0) adminCenters.splice(i, 1);
+    },
     async setVerified(c, on) {
       const x = adminCenters.find((y) => y.id === c.id);
       if (x) Object.assign(x, { verified: on, verifiedMs: on ? Date.now() : null });
