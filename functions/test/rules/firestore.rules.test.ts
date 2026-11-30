@@ -144,3 +144,18 @@ describe("ro'yxatdan o'tish va admin amallari", () => {
     await assertSucceeds(updateDoc(doc(admin(), "centers/pub"), { paused: false }));
   });
 });
+
+describe("xabarnoma", () => {
+  const base = { text: "Salom", audience: "all", buttonText: null, buttonUrl: null, photo: null, status: "pending", createdBy: 777, createdAt: serverTimestamp() };
+  test("faqat admin yaratadi va o'qiydi; faqat to'xtatish mumkin", async () => {
+    await assertSucceeds(setDoc(doc(admin(), "broadcasts/b1"), base));
+    await assertFails(setDoc(doc(owner(), "broadcasts/b2"), { ...base, createdBy: 1 }));
+    await assertFails(setDoc(doc(admin(), "broadcasts/b3"), { ...base, createdBy: 1 })); // boshqa nomidan
+    await assertFails(setDoc(doc(admin(), "broadcasts/b4"), { ...base, buttonText: "Ochish", buttonUrl: "http://xavfsiz-emas" }));
+    await assertFails(setDoc(doc(admin(), "broadcasts/b5"), { ...base, photo: "data:image/png;base64,AAA" }));
+    await assertFails(getDoc(doc(anon("parent1"), "broadcasts/b1")));
+    await assertSucceeds(getDoc(doc(admin(), "broadcasts/b1")));
+    await assertFails(updateDoc(doc(admin(), "broadcasts/b1"), { status: "done" }));
+    await assertSucceeds(updateDoc(doc(admin(), "broadcasts/b1"), { status: "cancelled" }));
+  });
+});

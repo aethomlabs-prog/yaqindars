@@ -108,7 +108,7 @@ import certifi  # noqa: E402
 from aiogram.client.default import DefaultBotProperties  # noqa: E402
 from aiogram.client.session.aiohttp import AiohttpSession  # noqa: E402
 from aiogram.enums import ParseMode  # noqa: E402
-from aiogram.exceptions import TelegramBadRequest, TelegramNetworkError  # noqa: E402
+from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError, TelegramNetworkError, TelegramRetryAfter  # noqa: E402
 from aiogram.filters import Command, CommandObject, CommandStart, StateFilter  # noqa: E402
 from aiogram.fsm.context import FSMContext  # noqa: E402
 from aiogram.fsm.state import State, StatesGroup  # noqa: E402
@@ -2608,6 +2608,144 @@ def delete_center_everything(cid: str) -> dict:
     return out
 
 
+# ---------------- Xabarnoma: admin paneldan barcha foydalanuvchilarga ----------------
+BROADCASTS = db.collection("broadcasts")
+BROADCAST_DELAY = 0.05  # soniya: ~20 xabar/s — Telegram cheklovidan (30/s) past
+BROADCAST_CHECK_EVERY = 25  # har 25 xabarda: jarayonni yozish va «To'xtatish»ni tekshirish
+_bc_active: set[str] = set()
+
+
+def broadcast_recipients(audience: str, creator: int) -> list[int]:
+    """Kimga: me — faqat yuboruvchi (sinov); owners — markaz egalari; all — botga /start bosganlar,
+    ilovani Telegram orqali ochganlar, markaz egalari, ariza qoldirganlar va profil egalari (takrorsiz)."""
+    if audience == "me":
+        return [creator] if creator > 0 else []
+    ids: set[int] = set()
+
+    def add(v):
+        try:
+            v = int(v)
+        except (TypeError, ValueError):
+            return
+        if v > 0:
+            ids.add(v)
+
+    for d in CENTERS.stream():
+        add((d.to_dict() or {}).get("ownerTgId"))
+    if audience == "all":
+        for d in BOT_USERS.stream():
+            add(d.id)
+        for d in LINKS.stream():
+            add((d.to_dict() or {}).get("tg"))
+        for d in APPS.stream():
+            add((d.to_dict() or {}).get("tgUserId"))
+        for d in USERS.stream():
+            if d.id.isdigit():
+                add(d.id)
+    return sorted(ids)
+
+
+def _photo_bytes(data_url) -> bytes | None:
+    import base64  # noqa: PLC0415
+
+    if not isinstance(data_url, str) or not data_url.startswith("data:image/jpeg;base64,"):
+        return None
+    try:
+        return base64.b64decode(data_url.split(",", 1)[1], validate=True)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+async def process_broadcast(bot: Bot, ref):
+    """Bitta xabarnomani yuboradi. Qayta ishga tushganda (status «sending») qolgan joyidan davom etadi."""
+    if ref.id in _bc_active:
+        return
+    _bc_active.add(ref.id)
+    try:
+        b = as_dict(await asyncio.to_thread(ref.get))
+        if b.get("status") not in ("pending", "sending"):
+            return
+        creator = int(b.get("createdBy") or 0)
+        if not is_admin(creator):
+            await asyncio.to_thread(ref.update, {"status": "error", "error": "Yuboruvchi admin emas"})
+            return
+        recipients = await asyncio.to_thread(broadcast_recipients, str(b.get("audience") or "all"), creator)
+        resume = b.get("status") == "sending"
+        start = int(b.get("progress") or 0) if resume else 0
+        st = {k: int(b.get(k) or 0) if resume else 0 for k in ("sent", "failed", "blocked")}
+        await asyncio.to_thread(ref.update, {"status": "sending", "total": len(recipients), "progress": start, **st,
+                                             **({} if resume else {"startedAt": firestore.SERVER_TIMESTAMP})})
+        text = str(b.get("text") or "")[:4096]
+        kb = None
+        if b.get("buttonText") and str(b.get("buttonUrl") or "").startswith("https://"):
+            kb = InlineKeyboardMarkup(inline_keyboard=[[ubtn(str(b["buttonText"])[:40], str(b["buttonUrl"]))]])
+        photo = _photo_bytes(b.get("photo"))
+        photo_id = None
+
+        async def send_one(uid: int):
+            nonlocal photo_id
+            if photo:
+                if photo_id:
+                    await bot.send_photo(uid, photo_id, caption=text[:1024] or None, reply_markup=kb, parse_mode=None)
+                else:
+                    m = await bot.send_photo(uid, BufferedInputFile(photo, filename="yaqindars.jpg"),
+                                             caption=text[:1024] or None, reply_markup=kb, parse_mode=None)
+                    photo_id = m.photo[-1].file_id if m.photo else None  # qolganlarga qayta yuklamaymiz
+            else:
+                await bot.send_message(uid, text, reply_markup=kb, parse_mode=None,
+                                       link_preview_options=LinkPreviewOptions(is_disabled=False))
+
+        for i in range(start, len(recipients)):
+            if i > start and (i - start) % BROADCAST_CHECK_EVERY == 0:
+                cur = as_dict(await asyncio.to_thread(ref.get))
+                await asyncio.to_thread(ref.update, {"progress": i, **st})
+                if cur.get("status") == "cancelled":
+                    log.info("Xabarnoma %s to'xtatildi: %s", ref.id, st)
+                    return
+            uid = recipients[i]
+            for attempt in range(2):
+                try:
+                    await send_one(uid)
+                    st["sent"] += 1
+                except TelegramRetryAfter as e:  # Telegram «kuting» dedi
+                    if attempt == 0:
+                        await asyncio.sleep(e.retry_after + 1)
+                        continue
+                    st["failed"] += 1
+                except TelegramForbiddenError:  # botni bloklagan
+                    st["blocked"] += 1
+                except Exception as e:  # noqa: BLE001 — chat topilmadi va h.k.
+                    st["failed"] += 1
+                    log.info("Xabarnoma %s -> %s: %s", ref.id, uid, e)
+                break
+            await asyncio.sleep(BROADCAST_DELAY)
+        await asyncio.to_thread(ref.update, {"status": "done", "progress": len(recipients), **st, "doneAt": firestore.SERVER_TIMESTAMP})
+        log.info("Xabarnoma %s tugadi: %s / %s", ref.id, st, len(recipients))
+        try:
+            await bot.send_message(creator, f"📣 Xabarnoma yuborildi: <b>{st['sent']}</b> ta yetdi"
+                                            f" · bloklagan {st['blocked']} · yetmadi {st['failed']} (jami {len(recipients)}).")
+        except Exception:  # noqa: BLE001
+            pass
+    except Exception:  # noqa: BLE001
+        log.exception("Xabarnoma %s xatosi", ref.id)
+        try:
+            await asyncio.to_thread(ref.update, {"status": "error", "error": "Botda xatolik — loglarni ko'ring"})
+        except Exception:  # noqa: BLE001
+            pass
+    finally:
+        _bc_active.discard(ref.id)
+
+
+def start_broadcast_watcher(bot: Bot, loop: asyncio.AbstractEventLoop):
+    # «sending» ham kuzatiladi: bot qayta ishga tushsa, uzilgan xabarnoma davom etadi
+    def on_snapshot(_docs, changes, _read_time):
+        for ch in changes:
+            if ch.type.name == "ADDED":
+                asyncio.run_coroutine_threadsafe(process_broadcast(bot, ch.document.reference), loop)
+
+    return BROADCASTS.where(filter=FieldFilter("status", "in", ["pending", "sending"])).on_snapshot(on_snapshot)
+
+
 STALE_AFTER = timedelta(days=14)
 
 
@@ -3144,6 +3282,7 @@ async def main():
         "egallash so'rovlari": lambda: start_claim_watcher(bot, loop),
         "bot so'rovlari (QR)": lambda: start_botreq_watcher(bot, loop),
         "ro'yxatdan o'tish (inline)": lambda: start_registration_watcher(bot, loop),
+        "xabarnoma": lambda: start_broadcast_watcher(bot, loop),
         "shikoyatlar": lambda: start_report_watcher(bot, loop),
     }
     if GROQ_API_KEY:

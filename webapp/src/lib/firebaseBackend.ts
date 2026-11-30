@@ -29,7 +29,7 @@ import {
   type Firestore
 } from "firebase/firestore";
 import { FIREBASE_CONFIG } from "../../config";
-import type { AdminApi, AdminCenter, ApplyInput, Backend, CenterEvent, DailyStat, OwnerApi, OwnerCenter, ProfileDoc } from "./backend";
+import type { AdminApi, AdminCenter, ApplyInput, Backend, Broadcast, CenterEvent, DailyStat, OwnerApi, OwnerCenter, ProfileDoc } from "./backend";
 import { appSource, tashkentDate } from "./source";
 import { centerChatId } from "./backend";
 import { billingOf, extendUntil } from "./billing";
@@ -399,6 +399,46 @@ export async function createFirebaseBackend(): Promise<Backend> {
           // To‘lov qabul qilindi — yashirilgan bo‘lsa darhol xaritaga qaytadi
           await updateDoc(doc(db, "centers", c.id), { paidUntil: Timestamp.fromMillis(until), updatedAt: serverTimestamp(), ...(c.hidden ? { hidden: false } : {}) });
           return until;
+        },
+        async sendBroadcast(b) {
+          await addDoc(collection(db, "broadcasts"), {
+            text: b.text.slice(0, b.photo ? 1024 : 4096),
+            audience: b.audience,
+            buttonText: b.buttonText ? b.buttonText.slice(0, 40) : null,
+            buttonUrl: b.buttonText && b.buttonUrl ? b.buttonUrl : null,
+            photo: b.photo,
+            status: "pending",
+            createdBy: tgId,
+            createdAt: serverTimestamp()
+          });
+        },
+        watchBroadcasts(cb) {
+          return onSnapshot(
+            query(collection(db, "broadcasts"), orderBy("createdAt", "desc"), limit(10)),
+            (s) =>
+              cb(
+                s.docs.map((d): Broadcast => {
+                  const x = d.data({ serverTimestamps: "estimate" });
+                  return {
+                    id: d.id,
+                    text: str(x.text, 300),
+                    audience: x.audience === "owners" || x.audience === "me" ? x.audience : "all",
+                    hasPhoto: typeof x.photo === "string",
+                    status: ["pending", "sending", "done", "cancelled", "error"].includes(x.status) ? x.status : "pending",
+                    total: num(x.total) ?? 0,
+                    progress: num(x.progress) ?? 0,
+                    sent: num(x.sent) ?? 0,
+                    blocked: num(x.blocked) ?? 0,
+                    failed: num(x.failed) ?? 0,
+                    createdMs: ms(x.createdAt)
+                  };
+                })
+              ),
+            (e) => console.warn("broadcasts:", e)
+          );
+        },
+        async cancelBroadcast(id) {
+          await updateDoc(doc(db, "broadcasts", id), { status: "cancelled" });
         },
         async setPaused(c, on) {
           await updateDoc(doc(db, "centers", c.id), { paused: on, pausedAt: on ? serverTimestamp() : null, updatedAt: serverTimestamp() });

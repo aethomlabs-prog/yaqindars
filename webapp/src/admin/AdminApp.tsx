@@ -25,6 +25,7 @@ import {
   Copy,
   Plus,
   TrendingUp,
+  Megaphone,
   Pause,
   Play,
   Smartphone,
@@ -47,8 +48,9 @@ import type { Application, AppStatus } from "../lib/types";
 import { useApp } from "../store/app";
 import { BarChart, HBars, StatusBars, TableView, type Point } from "./charts";
 import { QuickAddSheet } from "./QuickAddSheet";
+import { BroadcastPanel } from "./BroadcastPanel";
 
-type Tab = "overview" | "analytics" | "centers" | "apps" | "logs";
+type Tab = "overview" | "analytics" | "centers" | "apps" | "broadcast" | "logs";
 const STALE_DAYS = 14;
 const tDate = (ms: number) => new Date(ms + 5 * 3600000).toISOString().slice(0, 10);
 const pct = (a: number, b: number) => (b ? `${Math.round((a / b) * 100)}%` : "—");
@@ -542,6 +544,7 @@ export default function AdminApp() {
     { id: "analytics", label: "Analitika", icon: <TrendingUp size={18} /> },
     { id: "centers", label: "Markazlar", icon: <Building2 size={18} />, badge: stats.pending.length },
     { id: "apps", label: "Arizalar", icon: <ClipboardList size={18} /> },
+    { id: "broadcast", label: "Xabarnoma", icon: <Megaphone size={18} /> },
     { id: "logs", label: "Xatolar", icon: <AlertTriangle size={18} />, badge: stats.errors24 }
   ];
 
@@ -757,6 +760,8 @@ export default function AdminApp() {
                 )}
               </Card>
             </div>
+          ) : tab === "broadcast" ? (
+            <BroadcastPanel api={api} botUsers={counts.botUsers} />
           ) : tab === "centers" ? (
             <Card>
               <div className="mb-3 flex flex-col gap-3 md:flex-row md:items-center">

@@ -12,7 +12,8 @@ from aiogram import Bot, Dispatcher  # noqa: E402
 from aiogram.client.default import DefaultBotProperties  # noqa: E402
 from aiogram.client.session.base import BaseSession  # noqa: E402
 from aiogram.enums import ParseMode  # noqa: E402
-from aiogram.methods import AnswerCallbackQuery, DeleteMessage, GetChatMember, GetMe, SendMessage  # noqa: E402
+from aiogram.exceptions import TelegramForbiddenError, TelegramRetryAfter  # noqa: E402
+from aiogram.methods import AnswerCallbackQuery, DeleteMessage, GetChatMember, GetMe, SendMessage, SendPhoto  # noqa: E402
 from aiogram.types import (  # noqa: E402
     CallbackQuery,
     Chat,
@@ -20,6 +21,7 @@ from aiogram.types import (  # noqa: E402
     ChatMemberMember,
     ChatMemberUpdated,
     Message,
+    PhotoSize,
     Update,
     User,
 )
@@ -37,9 +39,21 @@ class FakeSession(BaseSession):
         super().__init__()
         self.calls = []
         self.members: set[int] = set()  # kanalga obuna bo'lganlar
+        self.blocked: set[int] = set()  # botni bloklaganlar
+        self.flood_once: set[int] = set()  # bir marta «kuting» qaytaradi
 
     async def make_request(self, bot, method, timeout=None):
+        chat = getattr(method, "chat_id", None)
+        if isinstance(method, (SendMessage, SendPhoto)):
+            if chat in self.blocked:
+                raise TelegramForbiddenError(method=method, message="Forbidden: bot was blocked by the user")
+            if chat in self.flood_once:
+                self.flood_once.discard(chat)
+                raise TelegramRetryAfter(method=method, message="Too Many Requests", retry_after=0)
         self.calls.append(method)
+        if isinstance(method, SendPhoto):
+            return Message(message_id=len(self.calls), date=datetime.now(), chat=Chat(id=chat, type="private"),
+                           photo=[PhotoSize(file_id="FILE1", file_unique_id="u1", width=10, height=10)])
         if isinstance(method, GetChatMember):
             u = User(id=method.user_id, is_bot=False, first_name="U")
             return ChatMemberMember(user=u) if method.user_id in self.members else ChatMemberLeft(user=u)
@@ -274,6 +288,68 @@ class FlowTest(unittest.TestCase):
         upd, calls = self._run_registration(urlencode(fields))
         self.assertEqual(upd["status"], "done")
         self.assertEqual(calls, [(777001, "{}")])
+
+    def _broadcast(self, doc: dict, recipients: list[int], cancel_after_check: bool = False):
+        store = dict(doc)
+        checks = {"n": 0}
+
+        class Ref:
+            id = "b1"
+            def get(self):
+                checks["n"] += 1
+                class Snap:
+                    exists = True
+                    def to_dict(_s):
+                        d = dict(store)
+                        if cancel_after_check and checks["n"] > 1:
+                            d["status"] = "cancelled"
+                        return d
+                return Snap()
+            def update(self, patch):
+                store.update({k: v for k, v in patch.items() if not hasattr(v, "__class__") or isinstance(v, (int, str, float, list, dict, type(None)))})
+
+        orig_r, orig_delay = m.broadcast_recipients, m.BROADCAST_DELAY
+        m.broadcast_recipients = lambda audience, creator: recipients
+        m.BROADCAST_DELAY = 0
+        try:
+            self.loop.run_until_complete(m.process_broadcast(self.bot, Ref()))
+        finally:
+            m.broadcast_recipients, m.BROADCAST_DELAY = orig_r, orig_delay
+        return store
+
+    def test_broadcast_counts_blocked_and_retries(self):
+        admin = sorted(m.ADMIN_IDS)[0]
+        self.s.blocked.add(2002)
+        self.s.flood_once.add(2003)
+        doc = {"status": "pending", "createdBy": admin, "audience": "all", "text": "Yangi markazlar <qo'shildi>",
+               "buttonText": "Ilovani ochish", "buttonUrl": "https://yaqindars-i9ml.vercel.app/"}
+        out = self._broadcast(doc, [2001, 2002, 2003, 2004])
+        self.assertEqual((out["status"], out["sent"], out["blocked"], out["failed"], out["total"]), ("done", 3, 1, 0, 4))
+        texts = [c for c in self.sent() if c.chat_id in (2001, 2003, 2004)]
+        self.assertEqual(len(texts), 3)
+        self.assertEqual(texts[0].text, "Yangi markazlar <qo'shildi>")  # matn o'zgarmaydi (HTML emas)
+        self.assertEqual(texts[0].reply_markup.inline_keyboard[0][0].url, "https://yaqindars-i9ml.vercel.app/")
+        self.assertTrue(any(c.chat_id == admin and "yetdi" in c.text for c in self.sent()))  # adminga hisobot
+
+    def test_broadcast_photo_uploaded_once(self):
+        import base64
+        admin = sorted(m.ADMIN_IDS)[0]
+        photo = "data:image/jpeg;base64," + base64.b64encode(bytes([0xFF, 0xD8, 0xFF]) + b" rasm").decode()
+        out = self._broadcast({"status": "pending", "createdBy": admin, "audience": "all", "text": "Rasmli", "photo": photo}, [3001, 3002, 3003])
+        photos = [c for c in self.s.calls if isinstance(c, SendPhoto)]
+        self.assertEqual(out["sent"], 3)
+        self.assertNotIsInstance(photos[0].photo, str)  # birinchisi fayl
+        self.assertEqual([p.photo for p in photos[1:]], ["FILE1", "FILE1"])  # qolganlari file_id bilan
+
+    def test_broadcast_cancel_and_non_admin(self):
+        admin = sorted(m.ADMIN_IDS)[0]
+        out = self._broadcast({"status": "pending", "createdBy": admin, "audience": "all", "text": "x"},
+                              list(range(4000, 4000 + m.BROADCAST_CHECK_EVERY * 3)), cancel_after_check=True)
+        self.assertEqual(out["sent"], m.BROADCAST_CHECK_EVERY)  # birinchi tekshiruvda to'xtadi
+        self.s.calls.clear()
+        out = self._broadcast({"status": "pending", "createdBy": 999999, "audience": "all", "text": "x"}, [5001])
+        self.assertEqual(out["status"], "error")
+        self.assertEqual(self.sent(), [])
 
     def test_help_and_admin_contact(self):
         self.feed(msg(1008, "/help"))

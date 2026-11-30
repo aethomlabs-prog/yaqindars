@@ -92,6 +92,29 @@ export interface SourceStat {
   users: number;
   apps: number;
 }
+/** Xabarnoma: admin paneldan bot foydalanuvchilariga */
+export type BroadcastAudience = "all" | "owners" | "me";
+export interface BroadcastInput {
+  text: string;
+  audience: BroadcastAudience;
+  buttonText: string | null;
+  buttonUrl: string | null;
+  /** siqilgan JPEG data URL (ixtiyoriy) */
+  photo: string | null;
+}
+export interface Broadcast {
+  id: string;
+  text: string;
+  audience: BroadcastAudience;
+  hasPhoto: boolean;
+  status: "pending" | "sending" | "done" | "cancelled" | "error";
+  total: number;
+  progress: number;
+  sent: number;
+  blocked: number;
+  failed: number;
+  createdMs: number;
+}
 export interface AdminCounts {
   /** botga kirgan noyob foydalanuvchilar (jami) */
   botUsers: number;
@@ -114,6 +137,10 @@ export interface AdminApi {
   loadSources(): Promise<SourceStat[]>;
   /** 14+ kun yangilanmagan markaz egalariga bot orqali eslatma */
   remindStale(): Promise<void>;
+  /** Xabarnoma yuborish (bot yuboradi) va oxirgilarini kuzatish */
+  sendBroadcast(input: BroadcastInput): Promise<void>;
+  watchBroadcasts(cb: (b: Broadcast[]) => void): Unsub;
+  cancelBroadcast(id: string): Promise<void>;
   /** Pauza: vaqtincha yashirish / qayta ko‘rsatish */
   setPaused(c: AdminCenter, on: boolean): Promise<void>;
   /** Markazni butunlay o‘chirish (rasmlar, arizalar, chatlar bilan) — bot bajaradi */

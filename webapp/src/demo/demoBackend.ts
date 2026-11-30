@@ -1,5 +1,5 @@
 /* DEMO backend: hammasi qurilmada (localStorage), markaz javoblari va ariza holatlari simulyatsiya qilinadi. */
-import type { AdminApi, AdminCenter, ApplyInput, Backend, OwnerCenter, ProfileDoc } from "../lib/backend";
+import type { AdminApi, AdminCenter, ApplyInput, Backend, Broadcast, OwnerCenter, ProfileDoc } from "../lib/backend";
 import { centerChatId } from "../lib/backend";
 import { nextLessonMs } from "../lib/format";
 import { RISHTON } from "../lib/geo";
@@ -28,6 +28,10 @@ function load(): DemoState {
 
 export function createDemoBackend(): Backend {
   const state = load();
+  // Xabarnomalar (DEMO — xotirada)
+  const broadcasts: Broadcast[] = [];
+  const bcListeners = new Set<() => void>();
+  const bcEmit = () => bcListeners.forEach((l) => l());
   // Markaz rasmlari (DEMO — xotirada)
   const PKEY = "yd-demo-photos";
   const demoPhotos = new Map<string, string[]>();
@@ -196,6 +200,36 @@ export function createDemoBackend(): Backend {
       const until = Math.max(Date.now(), c.paidUntilMs ?? 0, c.createdMs + 15 * DAYMS) + months * 30 * DAYMS;
       if (x) x.paidUntilMs = until;
       return until;
+    },
+    async sendBroadcast(b) {
+      const total = b.audience === "me" ? 1 : b.audience === "owners" ? 14 : 1248;
+      const item: Broadcast = { id: `b${Date.now()}`, text: b.text, audience: b.audience, hasPhoto: !!b.photo, status: "sending", total, progress: 0, sent: 0, blocked: 0, failed: 0, createdMs: Date.now() };
+      broadcasts.unshift(item);
+      // DEMO: yuborishni simulyatsiya qilamiz
+      const tick = setInterval(() => {
+        if (item.status !== "sending") return clearInterval(tick);
+        const step = Math.max(1, Math.round(total / 8));
+        item.progress = Math.min(total, item.progress + step);
+        item.blocked = Math.round(item.progress * 0.04);
+        item.sent = item.progress - item.blocked;
+        if (item.progress >= total) {
+          item.status = "done";
+          clearInterval(tick);
+        }
+        bcEmit();
+      }, 500);
+      bcEmit();
+    },
+    watchBroadcasts(cb) {
+      const fn = () => cb(broadcasts.map((x) => ({ ...x })));
+      bcListeners.add(fn);
+      fn();
+      return () => void bcListeners.delete(fn);
+    },
+    async cancelBroadcast(id) {
+      const x = broadcasts.find((y) => y.id === id);
+      if (x && x.status === "sending") x.status = "cancelled";
+      bcEmit();
     },
     async setPaused(c, on) {
       const x = adminCenters.find((y) => y.id === c.id);

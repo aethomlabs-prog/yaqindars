@@ -413,6 +413,25 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
+    // Xabarnoma: admin yaratadi, bot yuboradi va jarayonni yozadi; admin faqat «To'xtatish» qila oladi
+    match /broadcasts/{id} {
+      allow read: if isAdmin();
+      allow create: if isAdmin() && isTg(request.resource.data.createdBy)
+        && request.resource.data.keys().hasOnly(['text', 'audience', 'buttonText', 'buttonUrl', 'photo', 'status', 'createdBy', 'createdAt'])
+        && request.resource.data.text is string && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 4096
+        && request.resource.data.audience in ['all', 'owners', 'me']
+        && (request.resource.data.buttonText == null || (request.resource.data.buttonText is string && request.resource.data.buttonText.size() <= 40))
+        && (request.resource.data.buttonUrl == null || (request.resource.data.buttonUrl is string && request.resource.data.buttonUrl.matches('^https://.{3,300}$')))
+        && (request.resource.data.photo == null || (request.resource.data.photo is string && request.resource.data.photo.size() <= 240000
+            && request.resource.data.photo[0:23] == 'data:image/jpeg;base64,' && request.resource.data.text.size() <= 1024))
+        && request.resource.data.status == 'pending'
+        && request.resource.data.createdAt == request.time;
+      allow update: if isAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+        && request.resource.data.status == 'cancelled';
+      allow delete: if false;
+    }
+
     // Botga kirgan noyob foydalanuvchilar (bot yozadi) — admin faqat sonini ko'radi
     match /botUsers/{id} { allow read: if isAdmin(); allow write: if false; }
 
