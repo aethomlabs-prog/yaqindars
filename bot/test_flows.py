@@ -193,6 +193,30 @@ class FlowTest(unittest.TestCase):
         self.loop.run_until_complete(asyncio.sleep(0.05))  # fon vazifasi tugasin
         self.assertEqual(sorted(self.counted), [1009, 1010])
 
+    def test_extra_admin_from_firestore_gets_panel(self):
+        class Snap:
+            exists = True
+            def to_dict(self):
+                return {"ids": [111222333, "notanumber"]}
+
+        class Doc:
+            def get(self):
+                return Snap()
+
+        orig_doc, orig_ids = m.ADMINS_DOC, set(m.ADMIN_IDS)
+        m.ADMINS_DOC = Doc()
+        try:
+            self.feed(msg(111222333, "/admin"))
+            self.assertEqual(self.sent(), [])  # hali admin emas — javob yo'q
+            self.assertEqual(m.load_extra_admins(), {111222333})
+            self.feed(msg(111222333, "/admin"))
+            self.assertTrue(any(b.text.startswith("📊 Admin panel") for b in self.buttons()))
+            self.assertTrue(orig_ids <= m.ADMIN_IDS)  # .env adminlari saqlanadi
+        finally:
+            m.ADMINS_DOC = orig_doc
+            m.ADMIN_IDS.clear()
+            m.ADMIN_IDS.update(orig_ids)
+
     def test_help_and_admin_contact(self):
         self.feed(msg(1008, "/help"))
         self.assertTrue(self.sent())

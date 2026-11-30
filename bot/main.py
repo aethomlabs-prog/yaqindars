@@ -373,6 +373,24 @@ def is_admin(uid: int) -> bool:
     return uid in ADMIN_IDS
 
 
+ADMINS_DOC = db.collection("system").document("admins")  # {ids: [tgId, ...]} — faqat server yozadi
+
+
+def load_extra_admins() -> set[int]:
+    """Qo'shimcha adminlar Firestore'dan (system/admins.ids) — hosting sozlamalariga kirmasdan admin qo'shish uchun.
+    .env dagi ADMIN_IDS doim saqlanadi; bu ro'yxat faqat qo'shiladi."""
+    try:
+        snap = ADMINS_DOC.get()
+        ids = (snap.to_dict() or {}).get("ids", []) if snap.exists else []
+        extra = {int(x) for x in ids if str(x).strip().lstrip("-").isdigit()}
+    except Exception as e:  # noqa: BLE001
+        log.warning("Qo'shimcha adminlarni o'qib bo'lmadi: %s", e)
+        return set()
+    new = extra - ADMIN_IDS
+    ADMIN_IDS.update(extra)  # joyida yangilanadi — is_admin darhol ko'radi
+    return new
+
+
 # ---------------- Commands (har qanday holatda ishlaydi) ----------------
 @router.message(Command("cancel"))
 async def cancel(message: Message, state: FSMContext):
@@ -2983,6 +3001,7 @@ async def main():
     dp.include_router(fallback_router)
     # Faqat bitta nusxa ishlaydi: boshqasi (masalan kompyuterdagi bot) ishlayotgan bo'lsa — kutamiz
     await ops.acquire_lock(db)
+    await asyncio.to_thread(load_extra_admins)
 
     # Ishga tushishda tarmoq vaqtincha uzilsa — yiqilmasdan qayta urinamiz (5, 10, 20, 40 s)
     for attempt in range(5):
