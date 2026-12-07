@@ -1,4 +1,5 @@
 /* Xarita filtrlari — sof funksiyalar (holat boshqaruvi har platformada o'zi). */
+import { groupHasSeats, groupSubjects } from "./format";
 import { distanceKm } from "./geo";
 import { SUBJECTS } from "./subjects";
 import type { Center, Day, LatLng } from "./types";
@@ -51,12 +52,13 @@ export function filterCenters(centers: Center[], f: Filters, pos: LatLng): Visib
     if (age && c.ageFrom != null && c.ageTo != null && (c.ageTo < age.from || c.ageFrom > age.to)) continue;
     const groups: number[] = [];
     c.groups.forEach((g, i) => {
-      if (f.subject && f.subject !== "Boshqa" && g.subject !== f.subject) return;
-      if (f.subject === "Boshqa" && SUBJECTS.includes(g.subject) && g.subject !== "Boshqa") return;
+      const subs = groupSubjects(g);
+      if (f.subject && f.subject !== "Boshqa" && !subs.includes(f.subject)) return;
+      if (f.subject === "Boshqa" && subs.every((s) => SUBJECTS.includes(s) && s !== "Boshqa")) return;
       // Slayder chetlari «cheksiz» degani: 100 ming dan arzon va 600 ming dan qimmat guruhlar ham chiqadi
       if ((f.priceMin > PRICE_MIN && g.price < f.priceMin) || (f.priceMax < PRICE_MAX && g.price > f.priceMax)) return;
       if (f.days.length && !g.days.every((d) => f.days.includes(d))) return;
-      if (f.freeOnly && g.freeSeats <= 0) return;
+      if (f.freeOnly && !groupHasSeats(g)) return;
       groups.push(i);
     });
     if (!groups.length) continue;
@@ -64,9 +66,9 @@ export function filterCenters(centers: Center[], f: Filters, pos: LatLng): Visib
       center: c,
       groups,
       km,
-      free: groups.reduce((s, i) => s + c.groups[i].freeSeats, 0),
+      free: groups.reduce((s, i) => s + (groupHasSeats(c.groups[i]) ? Math.max(1, c.groups[i].freeSeats) : 0), 0),
       minPrice: Math.min(...groups.map((i) => c.groups[i].price))
     });
   }
-  return out.sort((a, b) => Number(b.center.vip) - Number(a.center.vip) || a.km - b.km);
+  return out.sort((a, b) => a.km - b.km);
 }

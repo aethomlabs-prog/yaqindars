@@ -120,9 +120,9 @@ def is_claimed(center: dict) -> bool:
 
 
 # ---------------- Obuna (to'lov) muddati ----------------
-TRIAL = timedelta(days=15)  # bepul sinov davri
-REMIND_DAYS = (3, 1)
-HIDE_AFTER = timedelta(days=7)
+TRIAL = timedelta(days=15)  # birinchi 15 kun bepul
+REMIND_INTERVAL = timedelta(hours=5)  # to'lov qilmaguncha har 5 soatda eslatma
+PAYMENT_WINDOW = timedelta(days=2)  # eslatmalar 2 kun davom etadi, keyin yashiriladi
 
 
 def billing_until(center: dict) -> datetime | None:
@@ -135,25 +135,30 @@ def billing_until(center: dict) -> datetime | None:
 
 
 def billing_action(center: dict, now: datetime) -> tuple[str, int] | None:
-    """Kunlik tekshiruv: ("remind", 3|1) | ("hide", o'tgan_kun) | ("unhide", 0) | None.
-    Faqat egasi bor va tasdiqlangan markazlar uchun. Bir xil eslatma bitta muddat uchun bir marta."""
+    """To'lov tekshiruvi: ("remind_due", soat) | ("hide", kun) | ("unhide", 0) | None.
+    - freeForever=True bo'lsa hech qachon to'lov so'ralmaydi va yashirilmaydi.
+    - 15 kundan keyin 2 kun davomida har 5 soatda eslatma yuboriladi.
+    - Chek yuborilib tasdiq kutilayotganda (paymentPending=True) xaritadan yashirilmaydi."""
     if not center.get("approved") or not center.get("ownerTgId") or not is_claimed(center):
         return None
+    if center.get("freeForever") is True:
+        return ("unhide", 0) if center.get("hidden") is True else None
     until = billing_until(center)
     if not until:
         return None
     if center.get("hidden") is True:
         return ("unhide", 0) if until > now else None
-    left = until - now
-    if left > timedelta(0):
-        days = -(-left // DAY)  # qolgan kunlar, yuqoriga yaxlitlangan (2 kun 3 soat -> 3)
-        for d in REMIND_DAYS:
-            if days == d and center.get("billingReminded") != f"{until.date().isoformat()}:{d}":
-                return ("remind", d)
+    if center.get("paymentPending") is True:
         return None
-    if now - until > HIDE_AFTER:
-        return ("hide", (now - until).days)
-    return None
+    if now < until:
+        return None
+    elapsed = now - until
+    if elapsed < PAYMENT_WINDOW:
+        last_rem = center.get("paymentRemindedAt")
+        if not isinstance(last_rem, datetime) or last_rem < until or (now - last_rem) >= REMIND_INTERVAL:
+            return ("remind_due", int(elapsed.total_seconds() // 3600))
+        return None
+    return ("hide", max(2, elapsed.days))
 
 
 def remind_key(center: dict, days: int) -> str:

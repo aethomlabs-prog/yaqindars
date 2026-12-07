@@ -23,7 +23,8 @@ service cloud.firestore {
     function protectedCenterKeys() {
       return ['approved', 'vip', 'tariff', 'verified', 'verifiedAt', 'paidUntil', 'hidden', 'hiddenAt', 'ownerUids', 'ownerTgId',
               'ownerUsername', 'claimed', 'claimedAt', 'claimedVia', 'status', 'approvedBy', 'ratingSum', 'ratingCount', 'source',
-              'createdAt', 'addedBy', 'billingReminded', 'lastReminderAt', 'paused', 'pausedAt'];
+              'createdAt', 'addedBy', 'billingReminded', 'lastReminderAt', 'paused', 'pausedAt',
+              'freeForever', 'paymentPending', 'paymentRemindedAt', 'paymentWindowStart'];
     }
     function validPhone(p) { return p is string && p.matches('^\\+998[0-9]{9}$'); }
     function validCenterFields(d) {
@@ -35,7 +36,7 @@ service cloud.firestore {
         && d.get('groups', []) is list && d.get('groups', []).size() <= 10
         && d.get('teachers', []) is list && d.get('teachers', []).size() <= 12
         && d.lat is number && d.lng is number
-        && d.get('kind', 'center') in ['center', 'tutor']
+        && d.get('kind', 'center') in ['center', 'tutor', 'school']
         && d.get('photoCount', 0) is int && d.get('photoCount', 0) >= 0 && d.get('photoCount', 0) <= 5;
     }
 
@@ -113,7 +114,7 @@ service cloud.firestore {
       // LEGACY: Mini App to'g'ridan-to'g'ri yozadi (uid maydonisiz)
       function validLegacyApplication(d) {
         return d.keys().hasOnly(['centerId', 'centerName', 'group', 'groupIndex', 'name', 'phone',
-                                 'childId', 'comment', 'tgUserId', 'tgUsername', 'source', 'createdAt', 'notified', 'status'])
+                                 'childId', 'comment', 'visitDay', 'tgUserId', 'tgUsername', 'source', 'createdAt', 'notified', 'status'])
           && d.keys().hasAll(['centerId', 'name', 'phone', 'createdAt', 'notified', 'status'])
           && d.centerId is string && d.centerId.size() > 0 && d.centerId.size() <= 64
           && (!('centerName' in d) || (d.centerName is string && d.centerName.size() <= 100))
@@ -123,6 +124,7 @@ service cloud.firestore {
           && (!('groupIndex' in d) || (d.groupIndex is int && d.groupIndex >= 0 && d.groupIndex < 20))
           && (!('childId' in d) || d.childId == null || (d.childId is string && d.childId.size() <= 64))
           && (!('comment' in d) || (d.comment is string && d.comment.size() <= 300))
+          && (!('visitDay' in d) || d.visitDay == null || (d.visitDay is string && d.visitDay.size() <= 30))
           && (!('tgUserId' in d) || d.tgUserId == null || isTg(d.tgUserId))
           && (!('source' in d) || d.source == null || (d.source is string && d.source.matches('^(src_[a-z0-9_]{2,30}|c_[A-Za-z0-9]{1,40})$')))
           && (!('tgUsername' in d) || d.tgUsername == null || (d.tgUsername is string && d.tgUsername.size() <= 64))

@@ -17,6 +17,7 @@ import {
   findMatches,
   fmtPriceFrom,
   fmtSum,
+  fmtTimeRange,
   formatDistance,
   groupWhen,
   isBlocked,
@@ -100,15 +101,28 @@ describe("qidiruv parseri", () => {
 });
 
 describe("filtrlar", () => {
-  test("fan, bo‘sh joy, VIP oldin", () => {
+  test("fan, bo‘sh joy, eng yaqini birinchi", () => {
     const cs = [
       center("a"),
       center("v", { vip: true, lat: RISHTON.lat + 0.02 }),
       center("m", { groups: [{ subject: "Matematika", days: ["Du"], time: "10:00", price: 200000, freeSeats: 0 }] })
     ];
-    expect(filterCenters(cs, { ...EMPTY_FILTERS, subject: "Ingliz tili" }, RISHTON).map((v) => v.center.id)).toEqual(["v", "a"]);
-    expect(filterCenters(cs, { ...EMPTY_FILTERS, freeOnly: true }, RISHTON).map((v) => v.center.id)).toEqual(["v", "a"]);
+    expect(filterCenters(cs, { ...EMPTY_FILTERS, subject: "Ingliz tili" }, RISHTON).map((v) => v.center.id)).toEqual(["a", "v"]);
+    expect(filterCenters(cs, { ...EMPTY_FILTERS, freeOnly: true }, RISHTON).map((v) => v.center.id)).toEqual(["a", "v"]);
     expect(filterCenters(cs, { ...EMPTY_FILTERS, radius: 1 }, RISHTON).map((v) => v.center.id)).toEqual(["a", "m"]);
+  });
+
+  test("xususiy maktab: ko‘p fanli guruh va hasFreeSeats", () => {
+    const s = center("s", {
+      kind: "school",
+      groups: [
+        { name: "1-sinf", subject: "Matematika", subjects: ["Matematika", "Ingliz tili"], days: [], time: "", price: 1200000, freeSeats: 1, hasFreeSeats: true },
+        { name: "2-sinf", subject: "Fizika", subjects: ["Fizika"], days: [], time: "", price: 1300000, freeSeats: 0, hasFreeSeats: false }
+      ]
+    });
+    expect(filterCenters([s], { ...EMPTY_FILTERS, subject: "Ingliz tili" }, RISHTON).map((v) => v.groups)).toEqual([[0]]);
+    expect(filterCenters([s], { ...EMPTY_FILTERS, freeOnly: true }, RISHTON).map((v) => v.groups)).toEqual([[0]]);
+    expect(findMatches([s], parseQuery("ingliz tili"), RISHTON)[0]?.groupIndexes).toEqual([0]);
   });
 });
 
@@ -121,6 +135,8 @@ describe("masofa va formatlash", () => {
   test("so‘m, telefon, guruh vaqti", () => {
     expect(fmtSum(250000)).toBe("250 000 so‘m");
     expect(fmtPriceFrom(0)).toBe("Narxini so‘rang");
+    expect(fmtPriceFrom(0, true)).toBe("Bepul (0 so‘m)");
+    expect(fmtTimeRange("08:00–09:30")).toBe("08:00 dan 09:30 gacha");
     expect(maskPhone("901234567")).toBe("+998 90 123 45 67");
     expect(normalizePhone("+998 90 123 45 67")).toBe("+998901234567");
     expect(normalizePhone("12345")).toBeNull();
@@ -140,6 +156,8 @@ describe("tariflar va obuna", () => {
     expect(TRIAL_DAYS).toBe(15);
     expect(tariffPrice("tutor", "oddiy")).toBe(45000);
     expect(tariffPrice("center", null)).toBe(75000);
+    expect(tariffPrice("school", "oddiy")).toBe(75000);
+    expect(tariffPrice("school", "vip")).toBe(PRICES.vip);
     expect(tariffPrice("tutor", "vip")).toBe(PRICES.vip);
   });
   test("billingOf holatlari", () => {
@@ -149,6 +167,7 @@ describe("tariflar va obuna", () => {
     expect(billingOf({ ...base, createdMs: now - 20 * DAY }, now).state).toBe("overdue");
     expect(billingOf({ ...base, paidUntilMs: now + 40 * DAY }, now).state).toBe("active");
     expect(billingOf({ ...base, approved: false }, now).state).toBe("pending");
+    expect(billingOf({ ...base, freeForever: true }, now)).toMatchObject({ state: "free", price: 0 });
     const b = billingOf(base, now);
     expect(extendUntil(b, 1, now)).toBe(b.until + 30 * DAY);
   });

@@ -235,6 +235,10 @@ export function createDemoBackend(): Backend {
       const x = adminCenters.find((y) => y.id === c.id);
       if (x) x.paused = on;
     },
+    async setFreeForever(c, on) {
+      const x = adminCenters.find((y) => y.id === c.id);
+      if (x) Object.assign(x, { freeForever: on, ...(on ? { hidden: false } : {}) });
+    },
     async deleteCenter(c) {
       const i = adminCenters.findIndex((y) => y.id === c.id);
       if (i >= 0) adminCenters.splice(i, 1);
@@ -376,6 +380,7 @@ export function createDemoBackend(): Backend {
         phone: input.phone,
         childId: input.childId,
         comment: input.comment,
+        visitDay: input.visitDay ?? null,
         status: "new",
         createdMs: Date.now(),
         trialMs: null

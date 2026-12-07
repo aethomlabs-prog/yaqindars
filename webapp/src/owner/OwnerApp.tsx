@@ -1,17 +1,19 @@
 /* Ta’lim beruvchi kabineti (bot: «🎓 Ta’lim beruvchi» → ?mode=owner).
  * Markazlarim → statistika, arizalar (Ko‘rdim / Qabul / Rad), guruhlar (bo‘sh joy ➖/➕, narx). */
 import { EmptyState, SkeletonList } from "../components/motion";
-import { AlertTriangle, CalendarClock, Check, ClipboardList, Crown, EyeOff, Eye, Gift, Hourglass, Map, Minus, Pencil, Phone, Plus, Send, Users, Wallet, X } from "lucide-react";
+import { AlertTriangle, CalendarClock, Check, ClipboardList, Crown, EyeOff, Eye, Gift, Hourglass, Map, Minus, Pencil, Phone, Plus, Send, Trash2, Users, Wallet, X } from "lucide-react";
 import { ADMIN_PHONE, ADMIN_TELEGRAM, PRICES, TRIAL_DAYS } from "../../config";
 import { billingOf } from "../lib/billing";
 import { useEffect, useMemo, useState } from "react";
 import { LogoMark, SubjectIcon } from "../components/brand";
-import { Button, Chip, VipBadge } from "../components/ios/controls";
+import { GroupSheet } from "../components/GroupSheet";
+import { Button, VipBadge } from "../components/ios/controls";
+import { Chip } from "../components/ios/controls";
 import { listItem } from "../components/ios/motion";
 import { Sheet } from "../components/ios/Sheet";
 import { OfflineBanner } from "../components/OfflineBanner";
 import type { OwnerCenter } from "../lib/backend";
-import { fmtDate, fmtDayLabel, fmtListTime, fmtSum, fmtTime, nextLessonMs } from "../lib/format";
+import { fmtDate, fmtDayLabel, fmtGroupPrice, fmtListTime, fmtSum, fmtTime, fmtTimeRange, groupHasSeats, groupSubjects, groupTitle, nextLessonMs } from "../lib/format";
 import { haptic, inTelegram, openTelegramLink, tg, tgUser } from "../lib/telegram";
 import type { Application, AppStatus, Group } from "../lib/types";
 import { useApp } from "../store/app";
@@ -45,8 +47,10 @@ function Stat({ icon, value, label, tone }: { icon: React.ReactNode; value: numb
 
 function PriceSheet({ group, onSave, onClose }: { group: Group | null; onSave: (price: number) => void; onClose: () => void }) {
   const [v, setV] = useState(group ? String(group.price) : "");
-  const n = Number(v.replace(/\D/g, ""));
-  const ok = n >= 10000 && n <= 10000000;
+  const digits = v.replace(/\D/g, "");
+  const n = digits ? Math.min(10000000, Number(digits)) : -1;
+  const ok = n === 0 || (n >= 10000 && n <= 10000000);
+  const shown = !digits ? "" : /^0+$/.test(digits) ? "0" : digits.replace(/^0+/, "").replace(/\B(?=(\d{3})+(?!\d))/g, " ");
   return (
     <Sheet
       open={!!group}
@@ -59,23 +63,16 @@ function PriceSheet({ group, onSave, onClose }: { group: Group | null; onSave: (
       }
     >
       <div className="px-4 pb-2">
-        <p className="mb-3 text-center text-subhead text-ink2">{group?.subject} guruhi</p>
+        <p className="mb-3 text-center text-subhead text-ink2">{group ? groupTitle(group) : ""} guruhi (bepul bo‘lsa 0)</p>
         <input
           autoFocus
           inputMode="numeric"
           className="tnum h-14 w-full rounded-[14px] bg-card2 px-4 text-center text-title outline-none focus:ring-2 focus:ring-tint/40"
-          value={n ? n.toString().replace(/\B(?=(\d{3})+(?!\d))/g, " ") : ""}
-          onChange={(e) => setV(e.target.value)}
+          value={shown}
+          onChange={(e) => setV(e.target.value.replace(/\D/g, "").slice(0, 8))}
           placeholder="250 000"
           aria-label="Narx, so‘m"
         />
-        <div className="no-scrollbar -mx-4 mt-3 flex gap-2 overflow-x-auto px-4">
-          {[150000, 200000, 250000, 300000, 400000].map((p) => (
-            <Chip key={p} active={n === p} onClick={() => setV(String(p))}>
-              {p / 1000} ming
-            </Chip>
-          ))}
-        </div>
       </div>
     </Sheet>
   );
@@ -98,22 +95,29 @@ function AppCard({ a, i, onStatus }: { a: Application; i: number; onStatus: (s: 
       {a.comment && <p className="mt-2 rounded-[10px] bg-card2 px-3 py-2 text-subhead">{a.comment}</p>}
       <div className="mt-2 flex items-center justify-between text-footnote text-ink3">
         <span>{fmtListTime(a.createdMs)}</span>
-        {a.status === "accepted" && a.trialMs && (
-          <span className="tnum flex items-center gap-1 text-green-text">
-            <CalendarClock size={14} aria-hidden /> {fmtDayLabel(a.trialMs)}, {fmtTime(a.trialMs)}
+        {a.visitDay ? (
+          <span className="tnum flex items-center gap-1 font-medium text-green-text">
+            <CalendarClock size={14} aria-hidden /> Keladi: {a.visitDay}
           </span>
+        ) : (
+          a.status === "accepted" &&
+          a.trialMs && (
+            <span className="tnum flex items-center gap-1 text-green-text">
+              <CalendarClock size={14} aria-hidden /> {fmtDayLabel(a.trialMs)}, {fmtTime(a.trialMs)}
+            </span>
+          )
         )}
       </div>
       <div className="mt-3 flex gap-2">
         <a href={`tel:${a.phone}`} onClick={() => haptic.light()} className="focus-ring pressable flex h-11 flex-1 items-center justify-center gap-1.5 rounded-btn bg-tint/10 text-subhead font-semibold text-tint">
           <Phone size={17} aria-hidden /> Qo‘ng‘iroq
         </a>
-        {a.status === "new" && (
+        {!a.visitDay && a.status === "new" && (
           <button onClick={() => onStatus("seen")} aria-label="Ko‘rdim" className="focus-ring pressable flex h-11 w-11 items-center justify-center rounded-btn bg-fill text-ink">
             <Eye size={19} />
           </button>
         )}
-        {(a.status === "new" || a.status === "seen") && (
+        {!a.visitDay && (a.status === "new" || a.status === "seen") && (
           <>
             <button onClick={() => onStatus("rejected")} aria-label="Rad etish" className="focus-ring pressable flex h-11 w-11 items-center justify-center rounded-btn bg-red-soft text-red-text">
               <X size={20} />
@@ -146,11 +150,12 @@ Markaz ID: ${c.id}`);
 
   const S = {
     pending: { icon: <Hourglass size={16} />, cls: "bg-gold-soft text-gold-text", title: "Admin tekshiruvida", text: `Tasdiqlangach ${TRIAL_DAYS} kun bepul ishlaydi.` },
+    free: { icon: <Gift size={16} />, cls: "bg-green-soft text-green-text", title: "Umrbod bepul", text: "Siz uchun platformadan foydalanish doimiy bepul." },
     trial: { icon: <Gift size={16} />, cls: "bg-green-soft text-green-text", title: `Bepul sinov oyi — ${b.days} kun qoldi`, text: `Birinchi to‘lov: ${fmtDate(b.until)} gacha` },
     active: { icon: <Check size={16} />, cls: "bg-green-soft text-green-text", title: "Faol", text: `${fmtDate(b.until)} gacha to‘langan (${b.days} kun)` },
     overdue: c.hidden
       ? { icon: <EyeOff size={16} />, cls: "bg-red-soft text-red-text", title: "Xaritadan vaqtincha yashirilgan", text: `To‘lov ${fmtDate(b.until)} da tugagan. Ma’lumotlar saqlangan — to‘lovdan keyin darhol qaytadi` }
-      : { icon: <AlertTriangle size={16} />, cls: "bg-red-soft text-red-text", title: "To‘lov muddati o‘tgan", text: `${fmtDate(b.until)} da tugagan — 7 kun ichida to‘lanmasa, xaritadan yashiriladi` }
+      : { icon: <AlertTriangle size={16} />, cls: "bg-red-soft text-red-text", title: "To‘lov muddati o‘tgan", text: `${fmtDate(b.until)} da tugagan — to‘lovni amalga oshiring` }
   }[b.state];
 
   return (
@@ -160,8 +165,14 @@ Markaz ID: ${c.id}`);
           <Wallet size={18} className="text-tint" aria-hidden /> Hisobim
         </h2>
         <span className="tnum text-subhead font-semibold">
-          {b.tariff === "vip" ? "VIP" : "Oddiy"} · {fmtSum(b.price)}
-          <span className="font-normal text-ink2">/oy</span>
+          {b.state === "free" ? (
+            "Umrbod bepul"
+          ) : (
+            <>
+              {b.tariff === "vip" ? "VIP" : "Oddiy"} · {fmtSum(b.price)}
+              <span className="font-normal text-ink2">/oy</span>
+            </>
+          )}
         </span>
       </div>
       <div className={`mt-3 flex items-start gap-2.5 rounded-[12px] px-3 py-2.5 ${S.cls}`}>
@@ -173,7 +184,7 @@ Markaz ID: ${c.id}`);
           <span className="block text-footnote">{S.text}</span>
         </span>
       </div>
-      {b.state !== "pending" && (
+      {b.state !== "pending" && b.state !== "free" && (
         <div className="mt-3 flex flex-col gap-2 sm:flex-row">
           <Button kind={b.state === "overdue" ? "green" : "primary"} size="md" className="flex-1" onClick={pay}>
             <Send size={17} aria-hidden /> {b.state === "trial" ? "Oldindan to‘lash" : "To‘lash"} — admin orqali
@@ -208,6 +219,7 @@ export default function OwnerApp() {
   const [apps, setApps] = useState<Application[]>([]);
   const [tab, setTab] = useState<"apps" | "groups">("apps");
   const [priceIdx, setPriceIdx] = useState<number | null>(null);
+  const [groupEdit, setGroupEdit] = useState<{ open: boolean; idx: number | null; key: number }>({ open: false, idx: null, key: 0 });
   const [editKey, setEditKey] = useState(0); // >0 — tahrirlash oynasi ochiq (har ochilishda yangi holat)
 
   const owner = backend?.owner;
@@ -229,10 +241,50 @@ export default function OwnerApp() {
     () => ({
       fresh: apps.filter((a) => a.status === "new").length,
       accepted: apps.filter((a) => a.status === "accepted").length,
-      seats: center?.groups.reduce((s, g) => s + g.freeSeats, 0) ?? 0
+      seats: center?.groups.reduce((s, g) => s + (groupHasSeats(g) ? Math.max(1, g.freeSeats) : 0), 0) ?? 0
     }),
     [apps, center]
   );
+
+  const setHasFree = async (gi: number, hasFree: boolean) => {
+    if (!center || !owner) return;
+    haptic.selection();
+    const groups = center.groups.map((g, i) => (i === gi ? { ...g, hasFreeSeats: hasFree, freeSeats: hasFree ? 1 : 0 } : g));
+    setCenters((cs) => cs!.map((c) => (c.id === center.id ? { ...c, groups } : c)));
+    try {
+      await owner.saveGroups(center.id, groups);
+    } catch {
+      showToast("Saqlanmadi. Internetni tekshiring.", "error");
+    }
+  };
+
+  const saveGroup = async (gs: Group[]) => {
+    if (!center || !owner) return;
+    const groups = groupEdit.idx !== null
+      ? center.groups.map((x, j) => (j === groupEdit.idx ? gs[0] : x))
+      : [...center.groups, ...gs].slice(0, 10);
+    setGroupEdit((x) => ({ ...x, open: false }));
+    setCenters((cs) => cs!.map((c) => (c.id === center.id ? { ...c, groups } : c)));
+    try {
+      await owner.saveGroups(center.id, groups);
+      showToast("Guruh saqlandi", "ok");
+    } catch {
+      showToast("Saqlanmadi. Internetni tekshiring.", "error");
+    }
+  };
+
+  const deleteGroup = async (gi: number) => {
+    if (!center || !owner) return;
+    if (center.groups.length <= 1) return showToast("Kamida bitta guruh bo‘lishi kerak", "info");
+    const groups = center.groups.filter((_, j) => j !== gi);
+    setCenters((cs) => cs!.map((c) => (c.id === center.id ? { ...c, groups } : c)));
+    try {
+      await owner.saveGroups(center.id, groups);
+      showToast("Guruh o‘chirildi", "ok");
+    } catch {
+      showToast("O‘chirilmadi. Internetni tekshiring.", "error");
+    }
+  };
 
   const setSeats = async (gi: number, delta: number) => {
     if (!center || !owner) return;
@@ -333,7 +385,12 @@ export default function OwnerApp() {
               <div className="mx-4 mt-3 flex gap-2.5">
                 <Stat icon={<ClipboardList size={17} />} value={stats.fresh} label="Yangi ariza" tone="#1E6FD9" />
                 <Stat icon={<Check size={17} />} value={stats.accepted} label="Qabul qilingan" tone="#13804F" />
-                <Stat icon={<Users size={17} />} value={stats.seats} label="Bo‘sh joy" tone="#B45309" />
+                <Stat
+                  icon={<Users size={17} />}
+                  value={center.kind === "school" ? (stats.seats > 0 ? "Bor" : "Yo‘q") : stats.seats}
+                  label={center.kind === "school" ? "Bo‘sh o‘rin" : "Bo‘sh joy"}
+                  tone="#B45309"
+                />
               </div>
 
               <div className="mx-4 mt-5 flex rounded-[10px] bg-fill p-[2px]" role="tablist">
@@ -365,34 +422,77 @@ export default function OwnerApp() {
                 </div>
               ) : (
                 <div className="mx-4 mt-3 space-y-2.5">
-                  {center.groups.map((g, gi) => (
-                    <div key={gi} className="rounded-card bg-card p-4 shadow-card">
-                      <div className="flex items-center gap-3">
-                        <SubjectIcon name={g.subject} size={42} />
-                        <div className="min-w-0 flex-1">
-                          <div className="truncate text-headline">{g.subject}</div>
-                          <div className="tnum text-footnote text-ink2">
-                            {g.days.join(", ")} · {g.time}
-                          </div>
-                        </div>
-                        <button onClick={() => setPriceIdx(gi)} className="tnum rounded-full bg-tint/10 px-3 py-1.5 text-footnote font-semibold text-tint">
-                          {fmtSum(g.price)}
-                        </button>
-                      </div>
-                      <div className="mt-3 flex items-center justify-between rounded-[14px] bg-card2 px-3 py-2">
-                        <span className="text-subhead font-medium">Bo‘sh joy</span>
+                  {center.groups.map((g, gi) => {
+                    const subs = groupSubjects(g);
+                    const isSchoolGroup = center.kind === "school" || Boolean(g.name);
+                    const hasFree = groupHasSeats(g);
+                    return (
+                      <div key={gi} className="rounded-card bg-card p-4 shadow-card">
                         <div className="flex items-center gap-3">
-                          <button aria-label="Kamaytirish" disabled={g.freeSeats <= 0} onClick={() => setSeats(gi, -1)} className="focus-ring pressable flex h-11 w-11 items-center justify-center rounded-full bg-card text-tint shadow-card disabled:opacity-30">
-                            <Minus size={20} />
+                          <SubjectIcon name={subs[0] ?? g.subject} size={42} />
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate text-headline">{groupTitle(g)}</div>
+                            <div className="tnum truncate text-footnote text-ink2">
+                              {isSchoolGroup ? subs.join(", ") : `${g.days.join(", ")} · ${fmtTimeRange(g.time)}`}
+                            </div>
+                          </div>
+                          <button onClick={() => setPriceIdx(gi)} className="tnum rounded-full bg-tint/10 px-3 py-1.5 text-footnote font-semibold text-tint">
+                            {fmtGroupPrice(g.price)}
                           </button>
-                          <span className={`tnum w-10 text-center text-title ${g.freeSeats ? "" : "text-red-text"}`}>{g.freeSeats}</span>
-                          <button aria-label="Ko‘paytirish" onClick={() => setSeats(gi, 1)} className="focus-ring pressable flex h-11 w-11 items-center justify-center rounded-full bg-tint text-white">
-                            <Plus size={20} />
+                          <button aria-label="Tahrirlash" onClick={() => setGroupEdit((x) => ({ open: true, idx: gi, key: x.key + 1 }))} className="flex h-9 w-9 items-center justify-center rounded-full text-tint active:bg-fill">
+                            <Pencil size={17} />
                           </button>
+                          {center.groups.length > 1 && (
+                            <button aria-label="O‘chirish" onClick={() => deleteGroup(gi)} className="flex h-9 w-9 items-center justify-center rounded-full text-red-text active:bg-fill">
+                              <Trash2 size={17} />
+                            </button>
+                          )}
                         </div>
+                        {isSchoolGroup ? (
+                          <div className="mt-3 flex items-center justify-between rounded-[14px] bg-card2 px-3 py-2">
+                            <span className="text-subhead font-medium">Bo‘sh o‘rin</span>
+                            <div className="flex gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setHasFree(gi, true)}
+                                className={`focus-ring rounded-full px-3.5 py-1.5 text-footnote font-semibold transition-colors ${hasFree ? "bg-green-soft text-green-text ring-1 ring-[#13804F]" : "bg-card text-ink2"}`}
+                              >
+                                Bor
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setHasFree(gi, false)}
+                                className={`focus-ring rounded-full px-3.5 py-1.5 text-footnote font-semibold transition-colors ${!hasFree ? "bg-red-soft text-red-text ring-1 ring-[#FF3B30]/60" : "bg-card text-ink2"}`}
+                              >
+                                Yo‘q
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="mt-3 flex items-center justify-between rounded-[14px] bg-card2 px-3 py-2">
+                            <span className="text-subhead font-medium">Bo‘sh joy</span>
+                            <div className="flex items-center gap-3">
+                              <button aria-label="Kamaytirish" disabled={g.freeSeats <= 0} onClick={() => setSeats(gi, -1)} className="focus-ring pressable flex h-11 w-11 items-center justify-center rounded-full bg-card text-tint shadow-card disabled:opacity-30">
+                                <Minus size={20} />
+                              </button>
+                              <span className={`tnum w-10 text-center text-title ${g.freeSeats ? "" : "text-red-text"}`}>{g.freeSeats}</span>
+                              <button aria-label="Ko‘paytirish" onClick={() => setSeats(gi, 1)} className="focus-ring pressable flex h-11 w-11 items-center justify-center rounded-full bg-tint text-white">
+                                <Plus size={20} />
+                              </button>
+                            </div>
+                          </div>
+                        )}
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
+                  {center.groups.length < 10 && (
+                    <button
+                      onClick={() => setGroupEdit((x) => ({ open: true, idx: null, key: x.key + 1 }))}
+                      className="focus-ring pressable flex w-full items-center justify-center gap-2 rounded-card border-2 border-dashed border-tint/40 py-4 text-headline text-tint"
+                    >
+                      <Plus size={20} /> Guruh qo‘shish
+                    </button>
+                  )}
                   <p className="px-2 text-footnote text-ink2">O‘zgarishlar xaritada darhol ko‘rinadi. Joy 0 dan ko‘paysa, navbatda turgan ota-onalarga Telegram’da xabar boradi.</p>
                 </div>
               )}
@@ -410,6 +510,16 @@ export default function OwnerApp() {
       )}
 
       <PriceSheet key={priceIdx ?? -1} group={priceIdx !== null && center ? center.groups[priceIdx] : null} onSave={setPrice} onClose={() => setPriceIdx(null)} />
+      {center && (
+        <GroupSheet
+          key={`og${groupEdit.key}`}
+          open={groupEdit.open}
+          kind={center.kind}
+          initial={groupEdit.idx !== null ? center.groups[groupEdit.idx] : null}
+          onSave={saveGroup}
+          onClose={() => setGroupEdit((x) => ({ ...x, open: false }))}
+        />
+      )}
       {center && editKey > 0 && <ProfileEditSheet key={`${center.id}-${editKey}`} center={center} open onClose={() => setEditKey(0)} />}
       <OfflineBanner />
     </div>

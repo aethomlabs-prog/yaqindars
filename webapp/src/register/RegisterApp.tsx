@@ -6,21 +6,21 @@ import { Skeleton } from "../components/motion";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { compressImage, PHOTO_MAX } from "../lib/image";
 import { LogoMark, SubjectIcon } from "../components/brand";
+import { GroupSheet } from "../components/GroupSheet";
 import { Avatar, Button, Chip, Segmented } from "../components/ios/controls";
 import { Sheet } from "../components/ios/Sheet";
-import { fmtSum, maskPhone, normalizePhone } from "../lib/format";
+import { fmtGroupPrice, fmtSum, fmtTimeRange, groupHasSeats, groupSubjects, groupTitle, kindLabel, maskPhone, normalizePhone } from "../lib/format";
 import { RISHTON } from "../lib/geo";
 import { SUBJECTS } from "../lib/match";
 import { haptic, inTelegram, tg, tgUser, useBackHandler, useMainButton } from "../lib/telegram";
-import { DAYS, type Day, type Group, type Teacher } from "../lib/types";
+import type { Teacher } from "../lib/types";
 import { useApp } from "../store/app";
 import { FIREBASE_CONFIG, PRICES, TRIAL_DAYS, tariffPrice } from "../../config";
-import { buildPayload, byteSize, DAY_FULL, EMPTY_DRAFT, MAX_BYTES, TARIFFS, type Draft, type Tariff } from "./payload";
+import { buildPayload, byteSize, EMPTY_DRAFT, MAX_BYTES, TARIFFS, type Draft, type Tariff } from "./payload";
 
 const MapPicker = lazy(() => import("../screens/map/MapPicker"));
 const KEY = "yd-register-draft";
 const AMENITIES = ["Wi-Fi", "Konditsioner", "Kompyuter xonasi", "Kutubxona", "Kuzatuv kamerasi", "Kutish zali", "Avtoturargoh", "Onlayn dars", "Uyda dars"];
-const PRICE_PRESETS = [150000, 200000, 250000, 300000, 400000];
 
 const input = "h-12 w-full rounded-[12px] bg-card px-3.5 text-body text-ink outline-none shadow-card placeholder:text-ink3 focus:ring-2 focus:ring-tint/40";
 
@@ -63,142 +63,6 @@ function Stepper({ value, onChange, min, max, suffix }: { value: number; onChang
         <Plus size={20} />
       </button>
     </div>
-  );
-}
-
-const fmtPriceInput = (n: number) => (n ? String(n).replace(/\B(?=(\d{3})+(?!\d))/g, " ") : "");
-
-/* ---------- Guruh muharriri ---------- */
-function GroupSheet({ open, initial, onSave, onClose }: { open: boolean; initial: Group | null; onSave: (g: Group) => void; onClose: () => void }) {
-  const [g, setG] = useState<Group>(initial ?? { subject: "", days: [], time: "16:00–17:30", price: 0, freeSeats: 5 });
-  const [custom, setCustom] = useState(initial && !SUBJECTS.includes(initial.subject) ? initial.subject : "");
-  const [tried, setTried] = useState(false);
-  const [start, end] = g.time.split("–");
-  const timeOk = !!start && !!end && end > start;
-  const subject = g.subject === "Boshqa" ? custom.trim() : g.subject;
-  const valid = subject.length >= 2 && g.days.length > 0 && timeOk && g.price >= 10000 && g.price <= 10000000;
-
-  const save = () => {
-    setTried(true);
-    if (!valid) return haptic.error();
-    haptic.success();
-    onSave({ ...g, subject });
-  };
-
-  return (
-    <Sheet
-      open={open}
-      onClose={onClose}
-      tall
-      title={initial ? "Guruhni tahrirlash" : "Yangi guruh"}
-      left={
-        <button onClick={onClose} className="h-11 px-1 text-body text-tint">
-          Bekor
-        </button>
-      }
-      footer={
-        <Button className="w-full" onClick={save}>
-          Guruhni saqlash
-        </Button>
-      }
-    >
-      <div className="space-y-6 px-4 pb-4">
-        <div>
-          <Label>Fan</Label>
-          <div className="grid grid-cols-2 gap-2">
-            {SUBJECTS.map((s) => {
-              const on = g.subject === s || (s === "Boshqa" && g.subject === "Boshqa");
-              return (
-                <button
-                  key={s}
-                  type="button"
-                  aria-pressed={on}
-                  onClick={() => (haptic.selection(), setG({ ...g, subject: s }))}
-                  className={`focus-ring flex items-center gap-2.5 rounded-[14px] p-2 text-left transition-colors ${on ? "bg-tint/10 ring-2 ring-tint" : "bg-card2"}`}
-                >
-                  <SubjectIcon name={s} size={34} />
-                  <span className="truncate text-subhead font-medium">{s === "Boshqa" ? "Boshqa…" : s}</span>
-                </button>
-              );
-            })}
-          </div>
-          {g.subject === "Boshqa" && (
-            <input className={`${input} mt-2 !bg-card2 !shadow-none`} value={custom} onChange={(e) => setCustom(e.target.value.slice(0, 40))} placeholder="Fan nomi, masalan: Koreys tili" autoFocus />
-          )}
-          <Err show={tried && subject.length < 2}>Fanni tanlang</Err>
-        </div>
-
-        <div>
-          <Label>Dars kunlari</Label>
-          <div className="flex gap-1.5">
-            {DAYS.map((d) => {
-              const on = g.days.includes(d);
-              return (
-                <button
-                  key={d}
-                  type="button"
-                  aria-pressed={on}
-                  aria-label={DAY_FULL[d]}
-                  onClick={() => (haptic.selection(), setG({ ...g, days: on ? g.days.filter((x) => x !== d) : DAYS.filter((x) => x === d || g.days.includes(x)) }))}
-                  className={`focus-ring h-12 flex-1 rounded-[12px] text-subhead font-semibold transition-colors ${on ? "bg-tint text-white" : "bg-card2 text-ink"}`}
-                >
-                  {d}
-                </button>
-              );
-            })}
-          </div>
-          <div className="mt-2 flex gap-2">
-            {[
-              { l: "Du-Ch-Ju", d: ["Du", "Ch", "Ju"] as Day[] },
-              { l: "Se-Pa-Sh", d: ["Se", "Pa", "Sh"] as Day[] },
-              { l: "Har kuni", d: ["Du", "Se", "Ch", "Pa", "Ju", "Sh"] as Day[] }
-            ].map((x) => (
-              <button key={x.l} type="button" onClick={() => setG({ ...g, days: x.d })} className="rounded-full bg-tint/10 px-3 py-1.5 text-footnote font-medium text-tint">
-                {x.l}
-              </button>
-            ))}
-          </div>
-          <Err show={tried && !g.days.length}>Kamida bitta kunni tanlang</Err>
-        </div>
-
-        <div>
-          <Label>Vaqti</Label>
-          <div className="flex items-center gap-2">
-            <input type="time" aria-label="Boshlanishi" className={`${input} tnum !bg-card2 !shadow-none`} value={start} onChange={(e) => setG({ ...g, time: `${e.target.value}–${end}` })} />
-            <span className="text-ink3">—</span>
-            <input type="time" aria-label="Tugashi" className={`${input} tnum !bg-card2 !shadow-none`} value={end} onChange={(e) => setG({ ...g, time: `${start}–${e.target.value}` })} />
-          </div>
-          <Err show={tried && !timeOk}>Tugash vaqti boshlanishidan keyin bo‘lsin</Err>
-        </div>
-
-        <div>
-          <Label hint="so‘m">Oylik narx</Label>
-          <input
-            className={`${input} tnum !bg-card2 !shadow-none`}
-            inputMode="numeric"
-            placeholder="250 000"
-            value={fmtPriceInput(g.price)}
-            onChange={(e) => setG({ ...g, price: Math.min(10000000, Number(e.target.value.replace(/\D/g, "")) || 0) })}
-          />
-          <div className="no-scrollbar -mx-4 mt-2 flex gap-2 overflow-x-auto px-4">
-            {PRICE_PRESETS.map((p) => (
-              <Chip key={p} active={g.price === p} onClick={() => setG({ ...g, price: p })}>
-                {p / 1000} ming
-              </Chip>
-            ))}
-          </div>
-          <Err show={tried && (g.price < 10000 || g.price > 10000000)}>Narxni kiriting (10 000 so‘mdan)</Err>
-        </div>
-
-        <div className="flex items-center justify-between rounded-card bg-card2 p-4">
-          <div>
-            <div className="text-body font-medium">Bo‘sh joylar</div>
-            <div className="text-footnote text-ink2">Keyin botda ➖/➕ bilan o‘zgartirasiz</div>
-          </div>
-          <Stepper value={g.freeSeats} min={0} max={100} onChange={(n) => setG({ ...g, freeSeats: n })} />
-        </div>
-      </div>
-    </Sheet>
   );
 }
 
@@ -497,7 +361,7 @@ export default function RegisterApp() {
       </div>
     );
 
-  const groupSubjects = [...new Set(d.groups.map((g) => g.subject))];
+  const teacherSubjects = [...new Set(d.groups.flatMap(groupSubjects))];
 
   return (
     <div className="flex flex-col bg-bg" style={{ height: "var(--vh)" }}>
@@ -533,14 +397,15 @@ export default function RegisterApp() {
           >
             {step === "tariff" && (
               <div className="space-y-4">
-                <p className="px-1 text-subhead text-ink2">Birinchi {TRIAL_DAYS} kun — bepul. To‘lov shundan keyin boshlanadi. Repetitor — {fmtSum(PRICES.tutor)}, o‘quv markazi — {fmtSum(PRICES.center)} oyiga.</p>
+                <p className="px-1 text-subhead text-ink2">Birinchi {TRIAL_DAYS} kun — bepul. To‘lov shundan keyin boshlanadi. Repetitor — {fmtSum(PRICES.tutor)}, o‘quv markazi va xususiy maktab — {fmtSum(PRICES.center)} oyiga.</p>
                 <Segmented
                   label="Turi"
                   value={d.kind}
                   onChange={(k) => patch({ kind: k })}
                   options={[
                     { value: "center", label: "O‘quv markazi" },
-                    { value: "tutor", label: "Repetitor" }
+                    { value: "tutor", label: "Repetitor" },
+                    { value: "school", label: "Xususiy maktab" }
                   ]}
                 />
                 <div role="radiogroup" aria-label="Tarif" className="space-y-3">
@@ -589,12 +454,20 @@ export default function RegisterApp() {
             {step === "info" && (
               <div className="space-y-5">
                 <div>
-                  <Label>{d.kind === "tutor" ? "Ism va familiyangiz" : "Markaz nomi"}</Label>
+                  <Label>{d.kind === "tutor" ? "Ism va familiyangiz" : d.kind === "school" ? "Maktab nomi" : "Markaz nomi"}</Label>
                   <input
                     className={input}
                     value={d.name}
                     onChange={(e) => patch({ name: e.target.value.slice(0, 80) })}
-                    placeholder={d.kind === "tutor" ? (tgUser ? [tgUser.first_name, tgUser.last_name].filter(Boolean).join(" ") : "Masalan, Dilnoza Karimova") : "Masalan, «Bilimdon» o‘quv markazi"}
+                    placeholder={
+                      d.kind === "tutor"
+                        ? tgUser
+                          ? [tgUser.first_name, tgUser.last_name].filter(Boolean).join(" ")
+                          : "Masalan, Dilnoza Karimova"
+                        : d.kind === "school"
+                          ? "Masalan, «Kelajak» xususiy maktabi"
+                          : "Masalan, «Bilimdon» o‘quv markazi"
+                    }
                   />
                   <Err show={tried && d.name.trim().length < 2}>Nomini kiriting</Err>
                 </div>
@@ -640,7 +513,7 @@ export default function RegisterApp() {
 
             {step === "location" && (
               <div className="space-y-4">
-                <p className="px-1 text-subhead text-ink2">Xaritani surib, pinni {d.kind === "tutor" ? "dars o‘tadigan joy" : "markaz binosi"} ustiga qo‘ying. «Sputnik» binoni topishga yordam beradi.</p>
+                <p className="px-1 text-subhead text-ink2">Xaritani surib, pinni {d.kind === "tutor" ? "dars o‘tadigan joy" : d.kind === "school" ? "maktab binosi" : "markaz binosi"} ustiga qo‘ying. «Sputnik» binoni topishga yordam beradi.</p>
                 <Err show={tried && (!d.pos || (!picked && !userPos))}>Xaritani surib, pinni aniq joyga qo‘ying</Err>
                 <div className="h-[46vh] min-h-[260px]">
                   <Suspense
@@ -702,28 +575,42 @@ export default function RegisterApp() {
 
             {step === "groups" && (
               <div className="space-y-3">
-                <p className="px-1 text-subhead text-ink2">Har bir guruh: fan, kunlar, vaqt, narx va bo‘sh joylar. Keyin botda bir bosishda o‘zgartirasiz.</p>
-                {d.groups.map((g, k) => (
-                  <div key={k} className="flex items-center gap-3 rounded-card bg-card p-4 shadow-card">
-                    <SubjectIcon name={g.subject} size={44} />
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate text-headline">{g.subject}</div>
-                      <div className="tnum mt-0.5 flex items-center gap-1 text-footnote text-ink2">
-                        <Clock size={13} aria-hidden /> {g.days.join(", ")} · {g.time}
+                <p className="px-1 text-subhead text-ink2">
+                  {d.kind === "school"
+                    ? "Har bir guruh: guruh nomi, fanlar, oylik narx va bo‘sh o‘rin bor-yo‘qligi."
+                    : "Har bir guruh: fan, kunlar, vaqt, narx va bo‘sh joylar. Keyin botda bir bosishda o‘zgartirasiz."}
+                </p>
+                {d.groups.map((g, k) => {
+                  const subs = groupSubjects(g);
+                  const isSchoolGroup = d.kind === "school" || Boolean(g.name);
+                  return (
+                    <div key={k} className="flex items-center gap-3 rounded-card bg-card p-4 shadow-card">
+                      <SubjectIcon name={subs[0] ?? g.subject} size={44} />
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-headline">{groupTitle(g)}</div>
+                        {isSchoolGroup ? (
+                          <div className="mt-0.5 line-clamp-2 text-footnote text-ink2">{subs.join(", ")}</div>
+                        ) : (
+                          <div className="tnum mt-0.5 flex items-center gap-1 text-footnote text-ink2">
+                            <Clock size={13} aria-hidden /> {g.days.join(", ")} · {fmtTimeRange(g.time)}
+                          </div>
+                        )}
+                        <div className="tnum mt-0.5 text-footnote">
+                          <span className="font-semibold">{fmtGroupPrice(g.price)}</span>
+                          <span className="text-ink2">
+                            {isSchoolGroup ? ` · ${groupHasSeats(g) ? "Bo‘sh o‘rin bor" : "Bo‘sh o‘rin yo‘q"}` : ` · ${g.freeSeats} ta bo‘sh joy`}
+                          </span>
+                        </div>
                       </div>
-                      <div className="tnum mt-0.5 text-footnote">
-                        <span className="font-semibold">{fmtSum(g.price)}</span>
-                        <span className="text-ink2"> · {g.freeSeats} ta bo‘sh joy</span>
-                      </div>
+                      <button aria-label="Tahrirlash" onClick={() => setGroupEdit((x) => ({ open: true, idx: k, key: x.key + 1 }))} className="flex h-10 w-10 items-center justify-center rounded-full text-tint active:bg-fill">
+                        <Pencil size={19} />
+                      </button>
+                      <button aria-label="O‘chirish" onClick={() => patch({ groups: d.groups.filter((_, j) => j !== k) })} className="flex h-10 w-10 items-center justify-center rounded-full text-red-text active:bg-fill">
+                        <Trash2 size={19} />
+                      </button>
                     </div>
-                    <button aria-label="Tahrirlash" onClick={() => setGroupEdit((x) => ({ open: true, idx: k, key: x.key + 1 }))} className="flex h-10 w-10 items-center justify-center rounded-full text-tint active:bg-fill">
-                      <Pencil size={19} />
-                    </button>
-                    <button aria-label="O‘chirish" onClick={() => patch({ groups: d.groups.filter((_, j) => j !== k) })} className="flex h-10 w-10 items-center justify-center rounded-full text-red-text active:bg-fill">
-                      <Trash2 size={19} />
-                    </button>
-                  </div>
-                ))}
+                  );
+                })}
                 {d.groups.length < 10 && (
                   <button
                     onClick={() => setGroupEdit((x) => ({ open: true, idx: null, key: x.key + 1 }))}
@@ -782,11 +669,19 @@ export default function RegisterApp() {
                     k: "info" as StepId,
                     icon: <Pencil size={18} />,
                     title: d.name || "Nomi",
-                    body: [d.kind === "tutor" ? "Repetitor" : "O‘quv markazi", d.phone, d.amenities.join(", ")].filter(Boolean).join(" · ")
+                    body: [kindLabel(d.kind), d.phone, d.amenities.join(", ")].filter(Boolean).join(" · ")
                   },
                   { k: "location" as StepId, icon: <MapPin size={18} />, title: "Manzil", body: d.address || "Xaritadagi pin bo‘yicha" },
                   { k: "photos" as StepId, icon: <Images size={18} />, title: `Rasmlar: ${photos.length} ta`, body: photos.length ? "Birinchisi — muqova" : "Keyin kabinetda qo‘shish mumkin" },
-                  { k: "groups" as StepId, icon: <Clock size={18} />, title: `Guruhlar: ${d.groups.length} ta`, body: d.groups.map((g) => `${g.subject} (${g.days.join(", ")})`).join(", ") || "—" },
+                  {
+                    k: "groups" as StepId,
+                    icon: <Clock size={18} />,
+                    title: `Guruhlar: ${d.groups.length} ta`,
+                    body:
+                      d.groups
+                        .map((g) => (d.kind === "school" ? `${groupTitle(g)} (${groupSubjects(g).length} fan)` : `${g.subject} (${g.days.join(", ")})`))
+                        .join(", ") || "—"
+                  },
                   ...(d.kind === "tutor" ? [] : [{ k: "teachers" as StepId, icon: <Users size={18} />, title: `O‘qituvchilar: ${d.teachers.length} ta`, body: d.teachers.map((t) => t.name).join(", ") || "Keyin qo‘shish mumkin" }])
                 ].map((r) => (
                   <button key={r.k} onClick={() => go(steps.indexOf(r.k))} className="focus-ring flex w-full items-start gap-3 rounded-card bg-card p-4 text-left shadow-card active:bg-fill">
@@ -820,17 +715,21 @@ export default function RegisterApp() {
       <GroupSheet
         key={`g${groupEdit.key}`}
         open={groupEdit.open}
+        kind={d.kind}
         initial={groupEdit.idx !== null ? d.groups[groupEdit.idx] : null}
         onClose={() => setGroupEdit((x) => ({ ...x, open: false }))}
-        onSave={(g) => {
-          patch({ groups: groupEdit.idx !== null ? d.groups.map((x, j) => (j === groupEdit.idx ? g : x)) : [...d.groups, g] });
+        onSave={(gs) => {
+          const next = groupEdit.idx !== null
+            ? d.groups.map((x, j) => (j === groupEdit.idx ? gs[0] : x))
+            : [...d.groups, ...gs].slice(0, 10);
+          patch({ groups: next });
           setGroupEdit((x) => ({ ...x, open: false }));
         }}
       />
       <TeacherSheet
         key={`t${teacherEdit.key}`}
         open={teacherEdit.open}
-        subjects={groupSubjects}
+        subjects={teacherSubjects}
         initial={teacherEdit.idx !== null ? d.teachers[teacherEdit.idx] : null}
         onClose={() => setTeacherEdit((x) => ({ ...x, open: false }))}
         onSave={(t) => {

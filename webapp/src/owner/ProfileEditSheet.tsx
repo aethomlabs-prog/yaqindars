@@ -175,7 +175,7 @@ export function ProfileEditSheet({ center, open, onClose }: { center: OwnerCente
         </div>
 
         <label className="block">
-          <Label>{tutor ? "Ism va familiya" : "Markaz nomi"}</Label>
+          <Label>{tutor ? "Ism va familiya" : center.kind === "school" ? "Maktab nomi" : "Markaz nomi"}</Label>
           <input className={field} value={name} onChange={(e) => setName(e.target.value)} maxLength={100} />
         </label>
         <label className="block">
@@ -188,7 +188,7 @@ export function ProfileEditSheet({ center, open, onClose }: { center: OwnerCente
           <input className={field} value={address} onChange={(e) => setAddress(e.target.value)} maxLength={200} placeholder="Rishton, Mustaqillik ko‘chasi 12, bozor yonida" />
         </label>
         <div>
-          <Label>Xaritadagi joyi — xaritani suring, pin {tutor ? "dars o‘tadigan joy" : "bino"} ustida tursin</Label>
+          <Label>Xaritadagi joyi — xaritani suring, pin {tutor ? "dars o‘tadigan joy" : center.kind === "school" ? "maktab binosi" : "bino"} ustida tursin</Label>
           <div className="h-[220px]">
             {open && (
               <Suspense fallback={<div className="h-full rounded-card bg-card2" />}>

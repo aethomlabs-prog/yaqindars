@@ -12,7 +12,10 @@ export function median(xs: number[]): number {
 /** fan -> { median (10 mingga yaxlitlangan), n } */
 export function subjectMedians(centers: Center[]): Map<string, { median: number; n: number }> {
   const by = new Map<string, number[]>();
-  for (const c of centers) for (const g of c.groups) if (g.price > 0) by.set(g.subject, [...(by.get(g.subject) ?? []), g.price]);
+  for (const c of centers) {
+    if (c.kind === "school") continue;
+    for (const g of c.groups) if (g.price > 0) by.set(g.subject, [...(by.get(g.subject) ?? []), g.price]);
+  }
   const out = new Map<string, { median: number; n: number }>();
   by.forEach((prices, subject) => {
     if (prices.length >= MEDIAN_MIN) out.set(subject, { median: Math.round(median(prices) / 10000) * 10000, n: prices.length });

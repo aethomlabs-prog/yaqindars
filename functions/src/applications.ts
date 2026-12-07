@@ -17,6 +17,7 @@ export interface ApplyInput {
   phone: string;
   childId?: string | null;
   comment?: string;
+  visitDay?: string | null;
   source?: string | null;
 }
 
@@ -34,7 +35,8 @@ export function validateInput(raw: unknown): ApplyInput {
   if (!Number.isInteger(groupIndex) || groupIndex < 0 || groupIndex >= 20) throw new AppError("invalid-argument", "Guruh tanlanmagan.");
   const source = typeof x.source === "string" && SOURCE_RE.test(x.source) ? x.source : null;
   const childId = typeof x.childId === "string" && x.childId.length <= 64 ? x.childId : null;
-  return { centerId, groupIndex, name, phone, childId, comment: str(x.comment, 300), source };
+  const visitDay = str(x.visitDay, 30) || null;
+  return { centerId, groupIndex, name, phone, childId, comment: str(x.comment, 300), visitDay, source };
 }
 
 export async function submitApplication(db: Firestore, uid: string, raw: unknown, now = Date.now()) {
@@ -59,15 +61,18 @@ export async function submitApplication(db: Firestore, uid: string, raw: unknown
     });
     if (err) throw new AppError("resource-exhausted", err);
     const days = Array.isArray(g.days) ? g.days.join(", ") : "";
+    const title = typeof g.name === "string" && g.name.trim() ? g.name.trim() : g.subject;
+    const subs = !days && Array.isArray(g.subjects) && g.subjects.length ? g.subjects.join(", ") : "";
     t.set(appRef, {
       centerId: input.centerId,
       centerName: String(c.name ?? "").slice(0, 100),
-      group: [g.subject, days, g.time].filter(Boolean).join(" · ").slice(0, 120),
+      group: [title, days || subs, g.time].filter(Boolean).join(" · ").slice(0, 120),
       groupIndex: input.groupIndex,
       name: input.name,
       phone: input.phone,
       childId: input.childId,
       comment: input.comment ?? "",
+      visitDay: input.visitDay ?? null,
       uid,
       source: input.source,
       status: "new",

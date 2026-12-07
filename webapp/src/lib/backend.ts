@@ -8,6 +8,7 @@ export interface ApplyInput {
   phone: string;
   childId: string | null;
   comment: string;
+  visitDay?: string | null;
 }
 
 export interface ProfileDoc {
@@ -143,6 +144,8 @@ export interface AdminApi {
   cancelBroadcast(id: string): Promise<void>;
   /** Pauza: vaqtincha yashirish / qayta ko‘rsatish */
   setPaused(c: AdminCenter, on: boolean): Promise<void>;
+  /** Umrbod bepul rejim: to‘lov so‘ralmaydi va yashirilmaydi */
+  setFreeForever(c: AdminCenter, on: boolean): Promise<void>;
   /** Markazni butunlay o‘chirish (rasmlar, arizalar, chatlar bilan) — bot bajaradi */
   deleteCenter(c: AdminCenter): Promise<void>;
   /** «✓ Tasdiqlangan» belgisini qo‘yish / olish */

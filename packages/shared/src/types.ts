@@ -1,12 +1,20 @@
 export type Day = "Du" | "Se" | "Ch" | "Pa" | "Ju" | "Sh" | "Ya";
 export const DAYS: Day[] = ["Du", "Se", "Ch", "Pa", "Ju", "Sh", "Ya"];
 
+export type Kind = "center" | "tutor" | "school";
+
 export interface Group {
+  /** Xususiy maktab guruhi nomi (masalan, «1-sinf», «5-A sinf») */
+  name?: string;
   subject: string;
+  /** Xususiy maktab guruhi ichidagi fanlar ro‘yxati */
+  subjects?: string[];
   days: Day[];
   time: string; // "16:00–17:30"
   price: number;
   freeSeats: number;
+  /** Xususiy maktab guruhida bo‘sh o‘rin bor-yo‘qligi */
+  hasFreeSeats?: boolean;
 }
 
 export interface Teacher {
@@ -32,7 +40,7 @@ export interface Center {
   ageFrom: number | null;
   ageTo: number | null;
   photoUrl: string | null;
-  kind: "center" | "tutor";
+  kind: Kind;
   groups: Group[];
   teachers: Teacher[];
   updatedMs: number;
@@ -43,6 +51,8 @@ export interface Center {
   verifiedMs: number | null;
   /** markaz rasmlari soni (0–5); rasmlar sahifa ochilganda alohida yuklanadi */
   photoCount: number;
+  /** admin tomonidan berilgan umrbod bepul rejim */
+  freeForever?: boolean;
 }
 
 export type AppStatus = "new" | "seen" | "accepted" | "rejected";
@@ -60,6 +70,8 @@ export interface Application {
   status: AppStatus;
   createdMs: number;
   trialMs: number | null;
+  /** Ota-ona tanlagan sinov darsiga borish kuni (masalan, "Dushanba") */
+  visitDay?: string | null;
 }
 
 export interface Child {

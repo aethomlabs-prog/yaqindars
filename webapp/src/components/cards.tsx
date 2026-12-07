@@ -1,5 +1,5 @@
 import { Star } from "lucide-react";
-import { fmtPriceFrom, fmtSum } from "../lib/format";
+import { fmtGroupPrice, fmtPriceFrom, kindLabel } from "../lib/format";
 import { formatDistance } from "../lib/geo";
 import type { Center } from "../lib/types";
 import { useNav } from "../store/nav";
@@ -43,6 +43,9 @@ export function CenterRow({ c, km, free, minPrice, subjects, i = 0, onOpen }: { 
         <div className="flex items-center gap-2">
           <span className="truncate text-headline">{c.name}</span>
           {c.vip && <VipBadge />}
+          {c.kind === "school" && (
+            <span className="shrink-0 rounded-full bg-tint/10 px-1.5 py-px text-caption font-medium text-tint">{kindLabel(c.kind)}</span>
+          )}
           {c.verified && <BadgeCheck size={16} className="shrink-0 text-green-text" aria-label="Tasdiqlangan" />}
           {!c.claimed && <UnverifiedBadge />}
         </div>
@@ -50,8 +53,8 @@ export function CenterRow({ c, km, free, minPrice, subjects, i = 0, onOpen }: { 
           <span className="tnum">{formatDistance(km)}</span> · {subjects.join(", ")}
         </div>
         <div className="mt-2 flex items-center justify-between gap-2">
-          <span className="tnum text-subhead font-semibold">{fmtPriceFrom(minPrice)}</span>
-          <SeatChip count={free} />
+          <span className="tnum text-subhead font-semibold">{fmtPriceFrom(minPrice, c.claimed)}</span>
+          <SeatChip count={free} mode={c.kind === "school" ? "bool" : "count"} />
         </div>
       </div>
     </button>
@@ -77,7 +80,7 @@ export function FreeSeatCard({ c, groupIndex, km }: { c: Center; groupIndex: num
       </span>
       <div className="mt-3 flex items-center justify-between text-footnote">
         <span className="tnum text-ink2">{formatDistance(km)}</span>
-        <span className="tnum font-semibold">{fmtSum(g.price)}</span>
+        <span className="tnum font-semibold">{fmtGroupPrice(g.price, c.claimed)}</span>
       </div>
     </button>
   );
@@ -97,7 +100,9 @@ export function TutorRow({ c, km }: { c: Center; km: number }) {
             {g?.subject} · <Rating value={c.rating} /> · <span className="tnum">{formatDistance(km)}</span>
           </span>
         </span>
-        {g && g.price > 0 && <span className="tnum shrink-0 text-subhead font-semibold">{Math.round(g.price / 1000)} ming</span>}
+        {g && (g.price > 0 || c.claimed) && (
+          <span className="tnum shrink-0 text-subhead font-semibold">{g.price > 0 ? `${Math.round(g.price / 1000)} ming` : "Bepul"}</span>
+        )}
       </span>
     </button>
   );

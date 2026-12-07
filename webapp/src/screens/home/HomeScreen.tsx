@@ -1,12 +1,12 @@
 import { EmptyState, SkeletonList } from "../../components/motion";
 import { CalendarClock, ChevronDown, MapPin, Navigation } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
-import { FreeSeatCard, Rating, TutorRow } from "../../components/cards";
+import { CenterRow, FreeSeatCard, Rating, TutorRow } from "../../components/cards";
 import { SubjectIcon } from "../../components/brand";
 import { Button, SearchBar, VipBadge } from "../../components/ios/controls";
 import { listItem } from "../../components/ios/motion";
 import { Page } from "../../components/ios/Page";
-import { fmtDayLabel, fmtPriceFrom, fmtTime } from "../../lib/format";
+import { fmtDayLabel, fmtPriceFrom, fmtTime, groupHasSeats, groupSubjects } from "../../lib/format";
 import { distanceKm, formatDistance, routeUrl } from "../../lib/geo";
 import { haptic, openLink, openTelegramLink } from "../../lib/telegram";
 import { SUBJECTS } from "../../lib/match";
@@ -96,7 +96,7 @@ function VipCarousel({ items }: { items: { c: import("../../lib/types").Center; 
             <p className="mt-3 line-clamp-2 text-subhead text-ink2">{c.description || c.address}</p>
             <div className="mt-3 flex items-center justify-between text-footnote">
               <span className="text-ink2">
-                <span className="tnum">{formatDistance(km)}</span> · {[...new Set(c.groups.map((g) => g.subject))].join(", ")}
+                <span className="tnum">{formatDistance(km)}</span> · {[...new Set(c.groups.flatMap(groupSubjects))].join(", ")}
               </span>
               <span className="tnum font-semibold">{fmtPriceFrom(Math.min(...c.groups.map((g) => g.price)))}</span>
             </div>
@@ -124,7 +124,7 @@ export function HomeScreen() {
   const { pos, label } = useOrigin();
   const [addrOpen, setAddrOpen] = useState(false);
 
-  const { free, vip, tutors } = useMemo(() => {
+  const { free, vip, schools, tutors } = useMemo(() => {
     const withKm = centers.map((c) => ({ c, km: distanceKm(pos, c) }));
     const free = withKm
       .filter((x) => x.c.kind === "center")
@@ -132,8 +132,9 @@ export function HomeScreen() {
       .sort((a, b) => a.km - b.km)
       .slice(0, 8);
     const vip = withKm.filter((x) => x.c.vip).sort((a, b) => a.km - b.km);
+    const schools = withKm.filter((x) => x.c.kind === "school").sort((a, b) => Number(b.c.vip) - Number(a.c.vip) || a.km - b.km);
     const tutors = withKm.filter((x) => x.c.kind === "tutor").sort((a, b) => a.km - b.km);
-    return { free, vip, tutors };
+    return { free, vip, schools, tutors };
   }, [centers, pos]);
 
   const botUsername = useBotUsername();
@@ -231,6 +232,20 @@ export function HomeScreen() {
       )}
 
       <VipCarousel items={vip} />
+
+      {schools.length > 0 && (
+        <>
+          <SectionTitle title="Xususiy maktablar" />
+          <div className="mx-4 space-y-2.5">
+            {schools.map(({ c, km }, i) => {
+              const freeCount = c.groups.some((g) => groupHasSeats(g)) ? 1 : 0;
+              const minPrice = c.groups.length ? Math.min(...c.groups.map((g) => g.price)) : 0;
+              const subjects = [...new Set(c.groups.flatMap(groupSubjects))];
+              return <CenterRow key={c.id} i={i} c={c} km={km} free={freeCount} minPrice={minPrice} subjects={subjects} />;
+            })}
+          </div>
+        </>
+      )}
 
       {tutors.length > 0 && (
         <>

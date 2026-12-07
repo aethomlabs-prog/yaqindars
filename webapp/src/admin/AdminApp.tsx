@@ -11,6 +11,7 @@ import {
   Clock,
   Download,
   Eye,
+  Gift,
   Hourglass,
   ListOrdered,
   MessageCircle,
@@ -41,7 +42,7 @@ import { Button, Chip, Segmented, VipBadge } from "../components/ios/controls";
 import { EmptyState, SkeletonList } from "../components/motion";
 import { OfflineBanner } from "../components/OfflineBanner";
 import type { AdminCenter, AdminCounts, AdminLog, DailyStat, SourceStat } from "../lib/backend";
-import { fmtDate, fmtListTime, fmtSum } from "../lib/format";
+import { fmtDate, fmtListTime, fmtSum, kindLabel } from "../lib/format";
 import { billingOf } from "../lib/billing";
 import { haptic, inTelegram, openTelegramLink } from "../lib/telegram";
 import type { Application, AppStatus } from "../lib/types";
@@ -105,6 +106,7 @@ function BillingChip({ c }: { c: AdminCenter }) {
   const b = billingOf(c);
   if (b.state === "pending") return null;
   const m = {
+    free: { cls: "bg-tint/10 text-tint font-semibold", t: "♾ Umrbod bepul" },
     trial: { cls: "bg-green-soft text-green-text", t: `Sinov: ${b.days} kun` },
     active: { cls: "bg-green-soft text-green-text", t: `To‘langan: ${fmtDate(b.until)}` },
     overdue: { cls: "bg-red-soft text-red-text", t: `Muddati o‘tgan: ${b.days} kun` }
@@ -120,6 +122,7 @@ function CenterRow({
   onPaid,
   onVerify,
   onPause,
+  onFreeForever,
   onDelete
 }: {
   c: AdminCenter;
@@ -129,6 +132,7 @@ function CenterRow({
   onPaid: () => void;
   onVerify: () => void;
   onPause: () => void;
+  onFreeForever: () => void;
   onDelete: () => void;
 }) {
   const free = c.groups.reduce((s, g) => s + g.freeSeats, 0);
@@ -172,7 +176,7 @@ function CenterRow({
             )}
           </div>
           <div className="mt-0.5 truncate text-footnote text-ink2">
-            {c.kind === "tutor" ? "Repetitor" : "Markaz"} · {c.address || "manzil yozilmagan"}
+            {kindLabel(c.kind)} · {c.address || "manzil yozilmagan"}
           </div>
           <div className="tnum mt-0.5 text-footnote text-ink3">
             Tarif: {c.tariff === "vip" ? "VIP" : c.tariff === "oddiy" ? "Oddiy" : "—"} · {c.groups.length} guruh · {free} bo‘sh joy · {appsCount} ariza
@@ -221,9 +225,14 @@ function CenterRow({
           </>
         )}
         {c.approved && (
-          <Button kind={c.paused ? "green" : "gray"} size="md" disabled={busy} onClick={onPause}>
-            {c.paused ? <Play size={17} aria-hidden /> : <Pause size={17} aria-hidden />} {c.paused ? "Davom ettirish" : "Pauza"}
-          </Button>
+          <>
+            <Button kind={c.freeForever ? "primary" : "tinted"} size="md" disabled={busy} onClick={onFreeForever}>
+              <Gift size={17} aria-hidden /> {c.freeForever ? "Umrboddan olish" : "Umrbod bepul"}
+            </Button>
+            <Button kind={c.paused ? "green" : "gray"} size="md" disabled={busy} onClick={onPause}>
+              {c.paused ? <Play size={17} aria-hidden /> : <Pause size={17} aria-hidden />} {c.paused ? "Davom ettirish" : "Pauza"}
+            </Button>
+          </>
         )}
         <Button kind="gray" size="md" disabled={busy} onClick={onDelete}>
           <Trash2 size={17} className="text-red-text" aria-hidden /> O‘chirish
@@ -251,7 +260,7 @@ export default function AdminApp() {
   const [busyId, setBusyId] = useState<string | null>(null);
   // filtrlar
   const [cq, setCq] = useState("");
-  const [cf, setCf] = useState<"all" | "pending" | "approved" | "vip" | "overdue" | "ownerless" | "paused">("all");
+  const [cf, setCf] = useState<"all" | "pending" | "approved" | "vip" | "overdue" | "ownerless" | "paused" | "freeForever">("all");
   const [quickOpen, setQuickOpen] = useState(false);
   const [aq, setAq] = useState("");
   const [af, setAf] = useState<AppStatus | "all">("all");
@@ -294,14 +303,15 @@ export default function AdminApp() {
     const approved = cs.filter((c) => c.approved);
     const pending = cs.filter((c) => !c.approved);
     const vip = approved.filter((c) => c.vip);
-    const mrr = approved.filter((c) => !!c.ownerTgId).reduce((s, c) => s + billingOf(c).price, 0);
-    const overdue = approved.filter((c) => !!c.ownerTgId && billingOf(c).state === "overdue");
+    const mrr = approved.filter((c) => !!c.ownerTgId && !c.freeForever).reduce((s, c) => s + billingOf(c).price, 0);
+    const overdue = approved.filter((c) => !!c.ownerTgId && !c.freeForever && billingOf(c).state === "overdue");
+    const freeForever = cs.filter((c) => !!c.freeForever).length;
     const ownerless = cs.filter((c) => !c.ownerTgId).length;
     const by = (st: AppStatus) => periodApps.filter((a) => a.status === st).length;
     const decided = by("accepted") + by("rejected");
     const today = apps.filter((a) => a.createdMs >= new Date().setHours(0, 0, 0, 0)).length;
     const errors24 = logs.filter((l) => l.createdMs >= Date.now() - DAY).length;
-    return { total: cs.length, approved: approved.length, pending, overdue, ownerless, vip: vip.length, mrr, by, rate: decided ? Math.round((by("accepted") / decided) * 100) : null, today, errors24 };
+    return { total: cs.length, approved: approved.length, pending, overdue, freeForever, ownerless, vip: vip.length, mrr, by, rate: decided ? Math.round((by("accepted") / decided) * 100) : null, today, errors24 };
   }, [centers, periodApps, apps, logs]);
 
   const daily: Point[] = useMemo(() => {
@@ -484,10 +494,28 @@ export default function AdminApp() {
     }
   };
 
+  const toggleFreeForever = async (c: AdminCenter) => {
+    if (!api) return;
+    const on = !c.freeForever;
+    if (!confirm(on ? `«${clean(c.name)}» umrbod bepul qilinsinmi? Hech qachon to‘lov so‘ralmaydi va xaritadan yashirilmaydi.` : `«${clean(c.name)}» uchun umrbod bepul rejimi o‘chirilsinmi?`)) return;
+    setBusyId(c.id);
+    try {
+      await api.setFreeForever(c, on);
+      haptic.success();
+      showToast(on ? "Umrbod bepul rejimi yoqildi ♾" : "Umrbod bepul rejimi o‘chirildi", "ok");
+      setCenters((cs) => cs!.map((x) => (x.id === c.id ? { ...x, freeForever: on, ...(on ? { hidden: false } : {}) } : x)));
+    } catch (e) {
+      console.error(e);
+      showToast("Saqlanmadi (ruxsat yoki internet)", "error");
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const filteredCenters = useMemo(() => {
     const q = cq.trim().toLowerCase();
     return (centers ?? [])
-      .filter((c) => (cf === "pending" ? !c.approved : cf === "approved" ? c.approved : cf === "vip" ? c.vip : cf === "overdue" ? c.approved && !!c.ownerTgId && billingOf(c).state === "overdue" : cf === "ownerless" ? !c.ownerTgId : cf === "paused" ? !!c.paused : true))
+      .filter((c) => (cf === "pending" ? !c.approved : cf === "approved" ? c.approved : cf === "vip" ? c.vip : cf === "overdue" ? c.approved && !!c.ownerTgId && !c.freeForever && billingOf(c).state === "overdue" : cf === "freeForever" ? !!c.freeForever : cf === "ownerless" ? !c.ownerTgId : cf === "paused" ? !!c.paused : true))
       .filter((c) => !q || c.name.toLowerCase().includes(q) || c.address.toLowerCase().includes(q) || (c.ownerUsername ?? "").toLowerCase().includes(q))
       .sort((a, b) => Number(a.approved) - Number(b.approved) || b.createdMs - a.createdMs);
   }, [centers, cq, cf]);
@@ -638,7 +666,7 @@ export default function AdminApp() {
                 <Card title={`Tasdiqlash navbati · ${stats.pending.length}`}>
                   <div className="space-y-2.5">
                     {stats.pending.map((c) => (
-                      <CenterRow key={c.id} c={c} appsCount={appsByCenter.get(c.id) ?? 0} busy={busyId === c.id} onSet={(st, vip) => setCenter(c, st, vip)} onPaid={() => markPaid(c)} onVerify={() => verify(c)} onPause={() => pause(c)} onDelete={() => remove(c)} />
+                      <CenterRow key={c.id} c={c} appsCount={appsByCenter.get(c.id) ?? 0} busy={busyId === c.id} onSet={(st, vip) => setCenter(c, st, vip)} onPaid={() => markPaid(c)} onVerify={() => verify(c)} onPause={() => pause(c)} onFreeForever={() => toggleFreeForever(c)} onDelete={() => remove(c)} />
                     ))}
                   </div>
                 </Card>
@@ -776,6 +804,7 @@ export default function AdminApp() {
                       ["pending", `Kutilmoqda ${stats.pending.length}`],
                       ["approved", `Tasdiqlangan ${stats.approved}`],
                       ["vip", `VIP ${stats.vip}`],
+                      ["freeForever", `Umrbod bepul ${stats.freeForever}`],
                       ["overdue", `Muddati o‘tgan ${stats.overdue.length}`],
                       ["ownerless", `Egasiz ${stats.ownerless}`],
                       ["paused", `Pauzada ${(centers ?? []).filter((c) => c.paused).length}`]
@@ -789,7 +818,7 @@ export default function AdminApp() {
               </div>
               <div className="space-y-2.5">
                 {filteredCenters.length ? (
-                  filteredCenters.map((c) => <CenterRow key={c.id} c={c} appsCount={appsByCenter.get(c.id) ?? 0} busy={busyId === c.id} onSet={(st, vip) => setCenter(c, st, vip)} onPaid={() => markPaid(c)} onVerify={() => verify(c)} onPause={() => pause(c)} onDelete={() => remove(c)} />)
+                  filteredCenters.map((c) => <CenterRow key={c.id} c={c} appsCount={appsByCenter.get(c.id) ?? 0} busy={busyId === c.id} onSet={(st, vip) => setCenter(c, st, vip)} onPaid={() => markPaid(c)} onVerify={() => verify(c)} onPause={() => pause(c)} onFreeForever={() => toggleFreeForever(c)} onDelete={() => remove(c)} />)
                 ) : (
                   <EmptyState kind="search" text="Bu filtr bo‘yicha markaz yo‘q" />
                 )}

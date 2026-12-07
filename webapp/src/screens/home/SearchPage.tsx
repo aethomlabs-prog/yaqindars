@@ -6,6 +6,7 @@ import { CenterRow } from "../../components/cards";
 import { SubjectIcon } from "../../components/brand";
 import { SearchBar } from "../../components/ios/controls";
 import { Page } from "../../components/ios/Page";
+import { groupHasSeats, groupSubjects } from "../../lib/format";
 import { distanceKm } from "../../lib/geo";
 import { findMatches, parseQuery, SUBJECTS } from "../../lib/match";
 import { useApp, useOrigin, useProfile } from "../../store/app";
@@ -110,14 +111,14 @@ export function SearchPage() {
         <div className="mx-4 mt-3 space-y-2.5" onClick={() => commit(q)}>
           <p className="px-1 text-footnote text-ink2">{results.length} ta natija</p>
           {results.map((m, i) => {
-            const subjects = [...new Set(m.groupIndexes.map((gi) => m.center.groups[gi].subject))];
+            const subjects = [...new Set(m.groupIndexes.flatMap((gi) => groupSubjects(m.center.groups[gi])))];
             return (
               <CenterRow
                 key={m.center.id}
                 i={i}
                 c={m.center}
                 km={m.km}
-                free={m.groupIndexes.reduce((s, gi) => s + m.center.groups[gi].freeSeats, 0)}
+                free={m.groupIndexes.reduce((s, gi) => s + (groupHasSeats(m.center.groups[gi]) ? Math.max(1, m.center.groups[gi].freeSeats) : 0), 0)}
                 minPrice={Math.min(...m.groupIndexes.map((gi) => m.center.groups[gi].price))}
                 subjects={subjects}
               />

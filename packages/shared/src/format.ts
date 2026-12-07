@@ -1,4 +1,4 @@
-import type { Day } from "./types";
+import type { Day, Group, Kind } from "./types";
 
 export const fmtSum = (n: number) => Math.round(n || 0).toString().replace(/\B(?=(\d{3})+(?!\d))/g, " ") + " so‘m";
 export const fmtThousand = (n: number) => (n >= 1000 ? `${Math.round(n / 1000)} ming` : String(n));
@@ -95,8 +95,37 @@ export function normalizePhone(masked: string): string | null {
   return /^998\d{9}$/.test(d) ? "+" + d : null;
 }
 
-/** «250 000 so‘m dan» yoki narx noma’lum bo‘lsa (admin tez qo‘shgan markaz) — «Narxini so‘rang» */
-export const fmtPriceFrom = (n: number) => (n > 0 && Number.isFinite(n) ? `${fmtSum(n)} dan` : "Narxini so‘rang");
-/** Guruh vaqti: «Du, Ch · 16:00–17:30» yoki «Vaqtini qo‘ng‘iroq qilib aniqlang» */
+/** «250 000 so‘m dan», bepul (0 so‘m) yoki narx noma’lum bo‘lsa — «Narxini so‘rang» */
+export const fmtPriceFrom = (n: number, claimed = false) =>
+  n > 0 && Number.isFinite(n) ? `${fmtSum(n)} dan` : claimed ? "Bepul (0 so‘m)" : "Narxini so‘rang";
+/** Guruh narxi: 0 so‘m — «Bepul (0 so‘m)» (egasi bo‘lsa), aks holda «Narxini so‘rang» */
+export const fmtGroupPrice = (n: number, claimed = true) =>
+  n > 0 && Number.isFinite(n) ? fmtSum(n) : claimed ? "Bepul (0 so‘m)" : "Narxini so‘rang";
+/** «08:00–09:30» -> «08:00 dan 09:30 gacha» */
+export function fmtTimeRange(time: string): string {
+  const m = (time || "").match(/(\d{1,2}:\d{2})\s*[–-]\s*(\d{1,2}:\d{2})/);
+  return m ? `${m[1]} dan ${m[2]} gacha` : time;
+}
+/** Guruh vaqti: «Du, Ch · 08:00 dan 09:30 gacha» yoki «Vaqtini qo‘ng‘iroq qilib aniqlang» */
 export const groupWhen = (g: { days: string[]; time: string }) =>
-  g.days.length || g.time ? [g.days.join(", "), g.time].filter(Boolean).join(" · ") : "Vaqtini qo‘ng‘iroq qilib aniqlang";
+  g.days.length || g.time ? [g.days.join(", "), fmtTimeRange(g.time)].filter(Boolean).join(" · ") : "Vaqtini qo‘ng‘iroq qilib aniqlang";
+
+/** Guruh sarlavhasi: xususiy maktab uchun guruh nomi, aks holda fan nomi */
+export const groupTitle = (g: Pick<Group, "name" | "subject">) => (g.name?.trim() || g.subject || "Guruh");
+
+/** Guruhdagi fanlar ro‘yxati (xususiy maktabda bir nechta bo‘lishi mumkin) */
+export function groupSubjects(g: Pick<Group, "subject" | "subjects">): string[] {
+  const list = g.subjects?.length ? g.subjects : g.subject ? [g.subject] : [];
+  return [...new Set(list.map((s) => s.trim()).filter(Boolean))];
+}
+
+/** Guruhda bo‘sh joy / o‘rin bor-yo‘qligi */
+export const groupHasSeats = (g: Pick<Group, "freeSeats" | "hasFreeSeats">) =>
+  typeof g.hasFreeSeats === "boolean" ? g.hasFreeSeats : g.freeSeats > 0;
+
+/** Markaz turi yorlig‘i */
+export function kindLabel(kind: Kind | string | null | undefined): string {
+  if (kind === "tutor") return "Repetitor";
+  if (kind === "school") return "Xususiy maktab";
+  return "O‘quv markazi";
+}

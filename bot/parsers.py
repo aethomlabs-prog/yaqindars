@@ -79,12 +79,12 @@ def normalize_phone(raw: str):
 import json  # noqa: E402
 
 TARIFF_PRICES = {"oddiy": 75_000, "vip": 150_000}  # tarif nomlari (oddiy narxi turiga bog'liq — tariff_price)
-KIND_PRICES = {"center": 75_000, "tutor": 45_000}  # Oddiy tarif: o'quv markazi / repetitor
+KIND_PRICES = {"center": 75_000, "tutor": 45_000, "school": 75_000}  # Oddiy tarif: markaz / maktab 75 000, repetitor 45 000
 TRIAL_DAYS = 15
 
 
 def tariff_price(kind, tariff) -> int:
-    """webapp/config.ts tariffPrice bilan bir xil: VIP 150 000, aks holda markaz 75 000 / repetitor 45 000."""
+    """webapp/config.ts tariffPrice bilan bir xil: VIP 150 000, aks holda markaz/maktab 75 000 / repetitor 45 000."""
     if tariff == "vip":
         return TARIFF_PRICES["vip"]
     return KIND_PRICES["tutor" if kind == "tutor" else "center"]
@@ -116,6 +116,14 @@ def _int(v, lo: int, hi: int, what: str, allow_none: bool = False):
     return v
 
 
+def _price_val(v, what: str) -> int:
+    if isinstance(v, bool) or not isinstance(v, int):
+        raise RegError(f"{what} noto‘g‘ri")
+    if v == 0 or 10_000 <= v <= 10_000_000:
+        return v
+    raise RegError(f"{what} noto‘g‘ri")
+
+
 def parse_registration(raw: str) -> dict:
     """Mini App sendData JSON -> Firestore hujjati uchun toza dict. Xato bo'lsa RegError."""
     if not raw or len(raw.encode()) > 4096:
@@ -130,7 +138,7 @@ def parse_registration(raw: str) -> dict:
     tariff = d.get("t")
     if tariff not in TARIFF_PRICES:
         raise RegError("Tarif tanlanmagan")
-    kind = d.get("k") if d.get("k") in ("center", "tutor") else "center"
+    kind = d.get("k") if d.get("k") in ("center", "tutor", "school") else "center"
 
     phone = normalize_phone(d.get("p") if isinstance(d.get("p"), str) else "")
     if not phone:
@@ -157,6 +165,27 @@ def parse_registration(raw: str) -> dict:
         raise RegError("Kamida 1 ta, ko‘pi bilan 10 ta guruh bo‘lsin")
     groups = []
     for g in raw_groups:
+        if kind == "school" and isinstance(g, list) and len(g) == 4:
+            name = _s(g[0], 2, 50, "Guruh nomi")
+            if not isinstance(g[1], list) or not 1 <= len(g[1]) <= 20:
+                raise RegError(f"«{name}»: kamida 1 ta fan tanlang")
+            subs = list(dict.fromkeys(_s(s, 2, 40, "Fan") for s in g[1]))
+            price = _price_val(g[2], f"«{name}» narxi")
+            raw_free = g[3]
+            if not isinstance(raw_free, (bool, int)) or raw_free not in (0, 1, False, True):
+                raise RegError(f"«{name}»: bo‘sh o‘rin qiymati noto‘g‘ri")
+            has_free = bool(raw_free)
+            groups.append({
+                "name": name,
+                "subject": subs[0],
+                "subjects": subs,
+                "days": [],
+                "time": "",
+                "price": price,
+                "freeSeats": 1 if has_free else 0,
+                "hasFreeSeats": has_free,
+            })
+            continue
         if not isinstance(g, list) or len(g) != 5:
             raise RegError("Guruh ma’lumoti noto‘g‘ri")
         subject = _s(g[0], 2, 40, "Fan")
@@ -166,7 +195,7 @@ def parse_registration(raw: str) -> dict:
         time = parse_time(g[2].replace("–", "-")) if isinstance(g[2], str) else None
         if not time:
             raise RegError(f"«{subject}»: vaqt noto‘g‘ri")
-        price = _int(g[3], 10_000, 10_000_000, f"«{subject}» narxi")
+        price = _price_val(g[3], f"«{subject}» narxi")
         seats = _int(g[4], 0, 100, f"«{subject}» bo‘sh joylari")
         groups.append({"subject": subject, "days": days, "time": time, "price": price, "freeSeats": seats})
 
@@ -313,15 +342,30 @@ def ai_catalog(centers: list, lat: float, lng: float, limit: int = 40) -> tuple[
         if not cid:
             continue
         ids.add(cid)
-        groups = "; ".join(
-            f"{g.get('subject', '')} {','.join(g.get('days') or [])} {g.get('time', '')} "
-            f"{int(g.get('price') or 0)} so‘m, bo‘sh joy {int(g.get('freeSeats') or 0)}"
-            for g in (c.get("groups") or [])[:8]
-        )
+        group_parts = []
+        for g in (c.get("groups") or [])[:8]:
+            if c.get("kind") == "school" or g.get("name"):
+                subs = ", ".join(g.get("subjects") or ([g.get("subject")] if g.get("subject") else []))
+                has_free = g.get("hasFreeSeats") if isinstance(g.get("hasFreeSeats"), bool) else int(g.get("freeSeats") or 0) > 0
+                p_val = int(g.get("price") or 0)
+                p_txt = f"{p_val} so‘m" if p_val > 0 else "bepul"
+                group_parts.append(
+                    f"{g.get('name') or g.get('subject', '')} ({subs}) {p_txt}, "
+                    f"{'bo‘sh o‘rin bor' if has_free else 'bo‘sh o‘rin yo‘q'}"
+                )
+            else:
+                p_val = int(g.get("price") or 0)
+                p_txt = f"{p_val} so‘m" if p_val > 0 else "bepul"
+                group_parts.append(
+                    f"{g.get('subject', '')} {','.join(g.get('days') or [])} {g.get('time', '')} "
+                    f"{p_txt}, bo‘sh joy {int(g.get('freeSeats') or 0)}"
+                )
+        groups = "; ".join(group_parts)
         age = f" | {c['ageFrom']}–{c['ageTo']} yosh" if c.get("ageFrom") and c.get("ageTo") else ""
         teachers = ", ".join(sorted({str(t.get("subject", "")) for t in (c.get("teachers") or []) if t.get("subject")}))
+        kind_str = "repetitor" if c.get("kind") == "tutor" else "xususiy maktab" if c.get("kind") == "school" else "markaz"
         lines.append(
-            f"id={cid} | {str(c.get('name', ''))[:60]} | {'repetitor' if c.get('kind') == 'tutor' else 'markaz'} | "
+            f"id={cid} | {str(c.get('name', ''))[:60]} | {kind_str} | "
             f"{km:.1f} km | {'VIP | ' if c.get('vip') else ''}"
             f"{('reyting ' + str(c['rating']) + ' | ') if c.get('rating') else ''}"
             f"{groups or 'guruh yo‘q'}{age}{(' | ustozlar: ' + teachers) if teachers else ''}"

@@ -5,7 +5,7 @@ import { Fragment, useState } from "react";
 import { Bubble, Composer, DaySeparator, newDay, TypingDots, useStickToBottom } from "../../components/chat";
 import { SubjectIcon } from "../../components/brand";
 import { NavIconButton, Page } from "../../components/ios/Page";
-import { fmtPriceFrom } from "../../lib/format";
+import { fmtPriceFrom, groupHasSeats } from "../../lib/format";
 import { distanceKm, formatDistance } from "../../lib/geo";
 import { newId, useApp, useOrigin, useProfile } from "../../store/app";
 import { useNav } from "../../store/nav";
@@ -18,7 +18,7 @@ function CenterCard({ id }: { id: string }) {
   const push = useNav((s) => s.push);
   const { pos } = useOrigin();
   if (!c) return null;
-  const free = c.groups.reduce((s, g) => s + g.freeSeats, 0);
+  const free = c.groups.reduce((s, g) => s + (groupHasSeats(g) ? Math.max(1, g.freeSeats) : 0), 0);
   return (
     <button onClick={() => push({ name: "center", centerId: c.id })} className="focus-ring pressable mt-1.5 flex w-[88%] items-center gap-3 rounded-[16px] bg-card p-3 text-left shadow-card">
       <SubjectIcon name={c.groups[0]?.subject ?? "Boshqa"} size={40} />
@@ -28,7 +28,7 @@ function CenterCard({ id }: { id: string }) {
           {formatDistance(distanceKm(pos, c))} · {fmtPriceFrom(c.groups.length ? Math.min(...c.groups.map((g) => g.price)) : 0)}
         </span>
       </span>
-      <SeatChip count={free} />
+      <SeatChip count={free} mode={c.kind === "school" ? "bool" : "count"} />
     </button>
   );
 }

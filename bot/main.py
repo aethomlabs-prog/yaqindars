@@ -71,6 +71,10 @@ GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b").strip()
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 AI_PER_HOUR = 20  # bitta foydalanuvchi soatiga nechta savol bera oladi
 
+# To'lov uchun karta raqami va egasining ismi
+PAYMENT_CARD = os.getenv("PAYMENT_CARD", "").strip()
+PAYMENT_HOLDER = os.getenv("PAYMENT_HOLDER", "").strip()
+
 def _trust_system_certs():
     """Windows'da antivirus (masalan Avast) yoki korporativ proxy HTTPS'ni o'z sertifikati bilan tekshiradi.
     Python (certifi) va gRPC (Firestore) bu sertifikatni tanimaydi -> CERTIFICATE_VERIFY_FAILED.
@@ -144,6 +148,7 @@ from logic import (  # noqa: E402
     CAMPAIGNS,
     WATCH_SENT_KEEP,
     billing_action,
+    billing_until,
     display_rating,
     inline_search,
     rating_due,
@@ -198,6 +203,7 @@ LINKS = db.collection("tgLinks")  # Mini App -> Telegram tasdiqlash so'rovlari
 USERS = db.collection("users")
 DELETE_REQS = db.collection("deleteRequests")
 AI_REQS = db.collection("aiRequests")  # ilovadagi AI yordamchi savollari  # ilovadagi «Ma’lumotlarimni o‘chirish»
+PAYMENT_REQS = db.collection("paymentRequests")  # chek orqali to'lov so'rovlari
 
 # webapp/src/components/brand.tsx SUBJECT_META bilan bir xil ("Boshqa" — oxirida, o'z fanini yozish uchun)
 SUBJECTS = [
@@ -208,6 +214,17 @@ SUBJECTS = [
 ]
 PRICE_MIN, PRICE_MAX = 10_000, 10_000_000
 SEATS_MAX = 100
+
+
+def parse_price(text: str | None) -> int | None:
+    """0 so'm (bepul) yoki 10 000 .. 10 000 000 so'm."""
+    cleaned = "".join(ch for ch in (text or "") if ch.isdigit())
+    if not cleaned:
+        return None
+    val = int(cleaned)
+    if val == 0 or PRICE_MIN <= val <= PRICE_MAX:
+        return val
+    return None
 REMIND_AFTER = timedelta(days=7)
 REMIND_CHECK_EVERY = 60 * 60  # soniya (sinov darsi eslatmalari uchun soatbay)
 # Maxfiylik siyosati: arizalar 12 oy, texnik xato yozuvlari 90 kun saqlanadi
@@ -232,16 +249,23 @@ class Reg(StatesGroup):
 
 
 class AddGroup(StatesGroup):
+    name = State()
+    school_subjects = State()
     subject = State()
     subject_text = State()
     days = State()
     time = State()
     price = State()
     seats = State()
+    has_free = State()
 
 
 class EditPrice(StatesGroup):
     price = State()
+
+
+class PayReceipt(StatesGroup):
+    receipt = State()
 
 
 class Reply(StatesGroup):
@@ -254,11 +278,11 @@ class Support(StatesGroup):
 
 
 # ---------------- Helpers ----------------
-def btn(text: str, *parts) -> InlineKeyboardButton:
+def btn(text: str, *parts, style: str | None = None) -> InlineKeyboardButton:
     data = ":".join(str(p) for p in parts)
     if len(data.encode()) > 64:  # Telegram cheklovi
         raise ValueError(f"callback_data juda uzun: {data}")
-    return InlineKeyboardButton(text=text, callback_data=data)
+    return InlineKeyboardButton(text=text, callback_data=data, style=style)
 
 
 def fmt_sum(n) -> str:
@@ -301,35 +325,77 @@ async def update_groups(cid: str, uid: int, change):
     return await asyncio.to_thread(lambda: _groups_txn(db.transaction(), ref, uid, change))
 
 
+def _group_title(g: dict) -> str:
+    return str(g.get("name") or g.get("subject") or "Guruh")
+
+
+def _group_subjects(g: dict) -> list[str]:
+    raw = g.get("subjects") or ([g.get("subject")] if g.get("subject") else [])
+    return list(dict.fromkeys(str(s).strip() for s in raw if isinstance(s, str) and s.strip()))
+
+
+def _group_has_seats(g: dict) -> bool:
+    return bool(g["hasFreeSeats"]) if isinstance(g.get("hasFreeSeats"), bool) else int(g.get("freeSeats") or 0) > 0
+
+
+def _is_school_group(kind, g: dict) -> bool:
+    return kind == "school" or bool(g.get("name")) or isinstance(g.get("hasFreeSeats"), bool)
+
+
+def _kind_label(kind) -> str:
+    if kind == "tutor":
+        return "Repetitor"
+    if kind == "school":
+        return "Xususiy maktab"
+    return "O‘quv markazi"
+
+
 def panel(cid: str, data: dict):
     groups = data.get("groups") or []
+    kind = data.get("kind")
     status = "✅ Tasdiqlangan — xaritada ko‘rinadi" if data.get("approved") else "⏳ Admin tasdiqlashini kutmoqda"
     vip = " · ⭐ VIP" if data.get("vip") else ""
     tariff = data.get("tariff")
     lines = [f"🏫 <b>{escape(data.get('name', ''))}</b>{vip}", f"Holat: {status}"]
     if tariff in TARIFF_PRICES:
-        lines.append(f"Tarif: {'VIP' if tariff == 'vip' else 'Oddiy'} — {fmt_sum(tariff_price(data.get('kind'), tariff))}/oy")
+        lines.append(f"Tarif: {'VIP' if tariff == 'vip' else 'Oddiy'} — {fmt_sum(tariff_price(kind, tariff))}/oy")
     if data.get("teachers"):
         lines.append(f"O‘qituvchilar: {len(data['teachers'])} ta")
     lines.append("")
     if not groups:
         lines.append("Hali guruh qo‘shilmagan. «➕ Guruh qo‘shish» tugmasini bosing.")
     for i, g in enumerate(groups, 1):
-        lines.append(
-            f"{i}. <b>{escape(str(g.get('subject', '')))}</b> · {escape(', '.join(g.get('days', [])))} · "
-            f"{escape(str(g.get('time', '')))}\n"
-            f"     {fmt_sum(g.get('price', 0))} · bo‘sh joy: <b>{int(g.get('freeSeats', 0))}</b>"
-        )
+        if _is_school_group(kind, g):
+            subs = ", ".join(_group_subjects(g))
+            free_txt = "<b>bor ✅</b>" if _group_has_seats(g) else "<b>yo‘q ❌</b>"
+            lines.append(
+                f"{i}. <b>{escape(_group_title(g))}</b> · {escape(subs)}\n"
+                f"     {fmt_sum(g.get('price', 0))} · bo‘sh o‘rin: {free_txt}"
+            )
+        else:
+            lines.append(
+                f"{i}. <b>{escape(str(g.get('subject', '')))}</b> · {escape(', '.join(g.get('days', [])))} · "
+                f"{escape(str(g.get('time', '')))}\n"
+                f"     {fmt_sum(g.get('price', 0))} · bo‘sh joy: <b>{int(g.get('freeSeats', 0))}</b>"
+            )
     if groups:
-        lines.append("\n➖ / ➕ — bo‘sh joy sonini o‘zgartirish. O‘zgarish xaritada darhol ko‘rinadi.")
+        if kind == "school":
+            lines.append("\nBo‘sh o‘rin tugmasini bosib bor/yo‘qligini o‘zgartiring.")
+        else:
+            lines.append("\n➖ / ➕ — bo‘sh joy sonini o‘zgartirish. O‘zgarish xaritada darhol ko‘rinadi.")
 
     kb = []
     for i, g in enumerate(groups):
-        kb.append([
-            btn("➖", "g", cid, i, "dec"),
-            btn(f"{i + 1}. {str(g.get('subject', ''))[:14]}: {int(g.get('freeSeats', 0))}", "g", cid, i, "noop"),
-            btn("➕", "g", cid, i, "inc"),
-        ])
+        if _is_school_group(kind, g):
+            kb.append([
+                btn(f"{i + 1}. {_group_title(g)[:16]}: {'Bor ✅' if _group_has_seats(g) else 'Yo‘q ❌'}", "g", cid, i, "toggle"),
+            ])
+        else:
+            kb.append([
+                btn("➖", "g", cid, i, "dec"),
+                btn(f"{i + 1}. {str(g.get('subject', ''))[:14]}: {int(g.get('freeSeats', 0))}", "g", cid, i, "noop"),
+                btn("➕", "g", cid, i, "inc"),
+            ])
         kb.append([btn("💰 Narx", "g", cid, i, "price"), btn("🗑 O‘chirish", "g", cid, i, "del")])
     kb.append([btn("➕ Guruh qo‘shish", "add", cid)])
     kb.append([btn("✅ Ma’lumotlar to‘g‘ri", "ok", cid)])
@@ -368,6 +434,21 @@ def subjects_kb():
             row = []
     if row:
         rows.append(row)
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def school_subjects_kb(selected: list[str]):
+    rows, row = [], []
+    for i, s in enumerate(SUBJECTS):
+        label = f"✅ {s}" if s in selected else s
+        row.append(btn(label, "ssubj", i))
+        if len(row) == 3:
+            rows.append(row)
+            row = []
+    if row:
+        rows.append(row)
+    if selected:
+        rows.append([btn(f"✅ Fanlar tayyor ({len(selected)} ta)", "ssubj_done")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -449,8 +530,7 @@ def main_menu() -> ReplyKeyboardMarkup:
 
 def welcome_kb() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
-        [install_btn()],
-        [ibtn("🚀 Telegramda ochish", WEBAPP_URL, "primary")],
+        [ibtn("🚀 Ochish", WEBAPP_URL, "primary")],
     ])
 
 
@@ -577,12 +657,12 @@ async def send_welcome(message: Message):
     name = escape(message.from_user.first_name or "")
     await message.answer(f"Assalomu alaykum{', ' + name if name else ''}! 👋", reply_markup=main_menu())
     await message.answer(
-        "<b>YaqinDars</b> — uyingizga yaqin o‘quv markazlari, to‘garaklar va repetitorlar 📍\n\n"
+        "<b>YaqinDars</b> — uyingizga yaqin o‘quv markazlari, xususiy maktablar va repetitorlar 📍\n\n"
         "🔎 Fan, narx va dars kunini tanlang\n"
         "🟢 Guruhda bo‘sh joy borligini darhol ko‘ring\n"
         "🎁 Bir bosishda <b>bepul sinov darsiga</b> yoziling\n"
         "👩‍🏫 O‘qituvchilar, sharoitlar va sharhlar bilan tanishing\n\n"
-        "Ilovani telefoningizga o‘rnatib oling — bosh ekrandan bir bosishda ochiladi.",
+        "Ilovani ochish uchun quyidagi <b>«🚀 Ochish»</b> tugmasini bosing 👇",
         reply_markup=welcome_kb(),
     )
 
@@ -748,7 +828,7 @@ def register_keyboard(text: str = "📝 Markazni qo‘shish") -> ReplyKeyboardMa
 
 TARIFF_TEXT = (
     f"💼 <b>Tariflar</b> (birinchi {TRIAL_DAYS} kun — bepul):\n"
-    f"• <b>Oddiy</b> — repetitor {fmt_sum(tariff_price('tutor', 'oddiy'))}, o‘quv markazi {fmt_sum(tariff_price('center', 'oddiy'))}/oy: "
+    f"• <b>Oddiy</b> — repetitor {fmt_sum(tariff_price('tutor', 'oddiy'))}, o‘quv markazi va xususiy maktab {fmt_sum(tariff_price('center', 'oddiy'))}/oy: "
     "xaritada ko‘rinish, arizalar botga keladi\n"
     f"• <b>VIP</b> — {fmt_sum(TARIFF_PRICES['vip'])}/oy: ro‘yxatda birinchi, xaritada oltin belgi, «Tavsiya etilgan» bo‘limida"
 )
@@ -900,18 +980,25 @@ async def notify_admins_new_center(bot: Bot, cid: str, data: dict, user):
     kb = InlineKeyboardMarkup(inline_keyboard=[[btn("✅ Tasdiqlash", "ap", cid), btn("❌ Rad etish", "rj", cid)]])
     who = f"@{user.username}" if user.username else f"{user.full_name} ({user.id})"
     tariff = data.get("tariff")
+    kind_text = "repetitor" if data.get("kind") == "tutor" else "xususiy maktab" if data.get("kind") == "school" else "markaz"
     lines = [
-        f"🆕 Yangi {'repetitor' if data.get('kind') == 'tutor' else 'markaz'}: <b>{escape(data['name'])}</b>",
+        f"🆕 Yangi {kind_text}: <b>{escape(data['name'])}</b>",
         f"💼 Tarif: <b>{'VIP' if tariff == 'vip' else 'Oddiy'}</b>" if tariff else "💼 Tarif: tanlanmagan (matn orqali)",
         f"📍 {escape(data.get('address') or 'Manzil yozilmagan (pin xaritada)')}",
         f"📞 {escape(data['phone'])}",
         f"🏷 Sharoitlar: {escape(', '.join(data.get('amenities') or []) or '—')}",
     ]
     for g in data.get("groups") or []:
-        lines.append(
-            f"📚 {escape(g['subject'])} · {escape(', '.join(g['days']))} · {escape(g['time'])} · "
-            f"{fmt_sum(g['price'])} · {g['freeSeats']} joy"
-        )
+        if _is_school_group(data.get("kind"), g):
+            lines.append(
+                f"📚 {escape(_group_title(g))} ({escape(', '.join(_group_subjects(g)))}) · "
+                f"{fmt_sum(g['price'])} · {'bo‘sh o‘rin bor' if _group_has_seats(g) else 'bo‘sh o‘rin yo‘q'}"
+            )
+        else:
+            lines.append(
+                f"📚 {escape(g['subject'])} · {escape(', '.join(g['days']))} · {escape(g['time'])} · "
+                f"{fmt_sum(g['price'])} · {g['freeSeats']} joy"
+            )
     for t in data.get("teachers") or []:
         exp = f", {t['experience']} yil" if t.get("experience") else ""
         lines.append(f"👩‍🏫 {escape(t['name'])} — {escape(t['subject'])}{exp}")
@@ -1004,7 +1091,7 @@ async def on_group(call: CallbackQuery, state: FSMContext):
         await state.set_state(EditPrice.price)
         await state.update_data(cid=cid, idx=idx)
         await call.message.answer(
-            f"«{escape(str(groups[idx].get('subject', '')))}» guruhi uchun yangi oylik narxni yozing "
+            f"«{escape(_group_title(groups[idx]))}» guruhi uchun yangi oylik narxni yozing "
             f"(hozir: {fmt_sum(groups[idx].get('price', 0))}).\nMasalan: 250000\n\nBekor qilish: /cancel"
         )
         return await call.answer()
@@ -1012,7 +1099,11 @@ async def on_group(call: CallbackQuery, state: FSMContext):
     def change(gs):
         if idx >= len(gs):
             return False
-        if action == "inc":
+        if action == "toggle":
+            has_free = not _group_has_seats(gs[idx])
+            gs[idx]["hasFreeSeats"] = has_free
+            gs[idx]["freeSeats"] = 1 if has_free else 0
+        elif action == "inc":
             gs[idx]["freeSeats"] = min(SEATS_MAX, int(gs[idx].get("freeSeats", 0)) + 1)
         elif action == "dec":
             if int(gs[idx].get("freeSeats", 0)) <= 0:
@@ -1034,10 +1125,10 @@ async def on_group(call: CallbackQuery, state: FSMContext):
 
 @router.message(EditPrice.price, TEXT)
 async def edit_price(message: Message, state: FSMContext):
-    price = parse_int(message.text, PRICE_MIN, PRICE_MAX)
+    price = parse_price(message.text)
     if price is None:
         return await message.answer(
-            "Narxni so‘mda, faqat raqam bilan yozing (10 000 dan 10 000 000 gacha).\nMasalan: 250000"
+            "Narxni so‘mda, faqat raqam bilan yozing (0 — bepul, yoki 10 000 dan 10 000 000 gacha).\nMasalan: 250000"
         )
     data = await state.get_data()
     cid, idx = data["cid"], data["idx"]
@@ -1171,12 +1262,70 @@ async def reg_finish(message: Message, state: FSMContext, bot: Bot):
 @router.callback_query(F.data.startswith("add:"))
 async def add_start(call: CallbackQuery, state: FSMContext):
     cid = call.data.split(":", 1)[1]
-    if not await check_owner(call, cid):
+    snap = await check_owner(call, cid)
+    if not snap:
         return
     await state.clear()
-    await state.set_state(AddGroup.subject)
-    await state.update_data(cid=cid)
-    await call.message.answer("Fanni tanlang:\n\nBekor qilish: /cancel", reply_markup=subjects_kb())
+    kind = as_dict(snap).get("kind") or "center"
+    await state.update_data(cid=cid, kind=kind, subjects=[])
+    if kind == "school":
+        await state.set_state(AddGroup.name)
+        await call.message.answer("Guruh nomini yozing (masalan: 1-sinf, 5-A sinf):\n\nBekor qilish: /cancel")
+    else:
+        await state.set_state(AddGroup.subject)
+        await call.message.answer("Fanni tanlang:\n\nBekor qilish: /cancel", reply_markup=subjects_kb())
+    await call.answer()
+
+
+@router.message(AddGroup.name, TEXT)
+async def add_school_name(message: Message, state: FSMContext):
+    name = " ".join(message.text.split())
+    if not 2 <= len(name) <= 50:
+        return await message.answer("Guruh nomi 2 dan 50 belgigacha bo‘lsin. Masalan: 1-sinf")
+    await state.update_data(name=name, subjects=[])
+    await state.set_state(AddGroup.school_subjects)
+    await message.answer(
+        f"Guruh: <b>{escape(name)}</b>\n\nGuruh ichidagi fanlarni tanlang (bir nechta tanlash mumkin), so‘ng «✅ Fanlar tayyor» tugmasini bosing:",
+        reply_markup=school_subjects_kb([]),
+    )
+
+
+@router.callback_query(AddGroup.school_subjects, F.data.startswith("ssubj:"))
+async def add_school_subject_toggle(call: CallbackQuery, state: FSMContext):
+    try:
+        subject = SUBJECTS[int(call.data.split(":", 1)[1])]
+    except (ValueError, IndexError):
+        return await call.answer()
+    if subject == "Boshqa":
+        await state.set_state(AddGroup.subject_text)
+        await call.message.answer("Boshqa fan nomini yozing (masalan: Arab tili):")
+        return await call.answer()
+    data = await state.get_data()
+    subs = list(data.get("subjects") or [])
+    if subject in subs:
+        subs.remove(subject)
+    elif len(subs) < 20:
+        subs.append(subject)
+    await state.update_data(subjects=subs)
+    try:
+        await call.message.edit_reply_markup(reply_markup=school_subjects_kb(subs))
+    except TelegramBadRequest:
+        pass
+    await call.answer()
+
+
+@router.callback_query(AddGroup.school_subjects, F.data == "ssubj_done")
+async def add_school_subjects_done(call: CallbackQuery, state: FSMContext):
+    data = await state.get_data()
+    subs = list(data.get("subjects") or [])
+    if not subs:
+        return await call.answer("Kamida bitta fan tanlang", show_alert=True)
+    try:
+        await call.message.edit_reply_markup(reply_markup=None)
+    except TelegramBadRequest:
+        pass
+    await state.set_state(AddGroup.price)
+    await call.message.answer(f"Fanlar: <b>{escape(', '.join(subs))}</b>\n\nOylik narxni so‘mda yozing.\nMasalan: 1000000")
     await call.answer()
 
 
@@ -1206,8 +1355,19 @@ async def add_subject(call: CallbackQuery, state: FSMContext):
 @router.message(AddGroup.subject_text, TEXT)
 async def add_subject_text(message: Message, state: FSMContext):
     subject = message.text.strip()
-    if not 2 <= len(subject) <= 30:
-        return await message.answer("Fan nomi 2 dan 30 belgigacha bo‘lsin. Masalan: Arab tili")
+    if not 2 <= len(subject) <= 40:
+        return await message.answer("Fan nomi 2 dan 40 belgigacha bo‘lsin. Masalan: Arab tili")
+    data = await state.get_data()
+    if data.get("kind") == "school":
+        subs = list(data.get("subjects") or [])
+        if subject not in subs and len(subs) < 20:
+            subs.append(subject)
+        await state.update_data(subjects=subs)
+        await state.set_state(AddGroup.school_subjects)
+        return await message.answer(
+            f"Qo‘shildi: <b>{escape(subject)}</b>. Yana fan tanlang yoki «✅ Fanlar tayyor» tugmasini bosing:",
+            reply_markup=school_subjects_kb(subs),
+        )
     await state.update_data(subject=subject)
     await state.set_state(AddGroup.days)
     await message.answer(f"Dars kunlarini yozing.\n{DAYS_HINT}")
@@ -1237,14 +1397,49 @@ async def add_time(message: Message, state: FSMContext):
 
 @router.message(AddGroup.price, TEXT)
 async def add_price(message: Message, state: FSMContext):
-    price = parse_int(message.text, PRICE_MIN, PRICE_MAX)
+    price = parse_price(message.text)
     if price is None:
         return await message.answer(
-            "Narxni so‘mda, faqat raqam bilan yozing (10 000 dan 10 000 000 gacha).\nMasalan: 250000"
+            "Narxni so‘mda, faqat raqam bilan yozing (0 — bepul, yoki 10 000 dan 10 000 000 gacha).\nMasalan: 250000"
         )
     await state.update_data(price=price)
+    data = await state.get_data()
+    if data.get("kind") == "school":
+        await state.set_state(AddGroup.has_free)
+        kb = InlineKeyboardMarkup(inline_keyboard=[[btn("✅ Ha, bo‘sh o‘rin bor", "sfree:1"), btn("❌ Yo‘q, joy to‘lgan", "sfree:0")]])
+        return await message.answer(f"Narx: <b>{fmt_sum(price)}</b>\n\nGuruhda bo‘sh o‘rin bormi?", reply_markup=kb)
     await state.set_state(AddGroup.seats)
     await message.answer(f"Narx: <b>{fmt_sum(price)}</b>\n\nGuruhda hozir nechta bo‘sh joy bor?\nMasalan: 3")
+
+
+@router.callback_query(AddGroup.has_free, F.data.startswith("sfree:"))
+async def add_school_has_free(call: CallbackQuery, state: FSMContext):
+    has_free = call.data.endswith(":1")
+    data = await state.get_data()
+    cid = data["cid"]
+    subs = list(data.get("subjects") or [])
+    group = {
+        "name": data["name"],
+        "subject": subs[0],
+        "subjects": subs,
+        "days": [],
+        "time": "",
+        "price": data["price"],
+        "freeSeats": 1 if has_free else 0,
+        "hasFreeSeats": has_free,
+    }
+    result = await update_groups(cid, call.from_user.id, lambda gs: gs.append(group))
+    await state.clear()
+    try:
+        await call.message.edit_reply_markup(reply_markup=None)
+    except TelegramBadRequest:
+        pass
+    if result is None:
+        await call.message.answer("Bu markazni boshqarishga ruxsatingiz yo‘q.")
+    else:
+        await call.message.answer("Guruh qo‘shildi ✅")
+        await send_panel(call.message, cid)
+    await call.answer()
 
 
 @router.message(AddGroup.seats, TEXT)
@@ -1626,16 +1821,30 @@ async def notify_application(bot: Bot, ref):
             await notify_admins_ownerless_app(bot, center.id, c, data)
             return
         user = f"\n💬 @{escape(str(data['tgUsername']))}" if data.get("tgUsername") else ""
-        text = (
-            "🔔 <b>Yangi ariza — bepul sinov darsi</b>\n\n"
-            f"🏫 {escape(str(c.get('name', '')))}\n"
-            f"📚 {escape(str(data.get('group', '')))}\n"
-            f"👤 {escape(str(data.get('name', '')))}\n"
-            f"📞 {escape(str(data.get('phone', '')))}{user}\n\n"
-            "O‘quvchi bilan tezroq bog‘laning va holatini belgilang 👇"
-        )
+        visit_day = str(data.get("visitDay") or "").strip()
+        if visit_day:
+            text = (
+                "🔔 <b>Sinov darsiga yangi o‘quvchi!</b>\n\n"
+                f"🏫 {escape(str(c.get('name', '')))}\n"
+                f"📚 {escape(str(data.get('group', '')))}\n"
+                f"📅 Kelish kuni: <b>{escape(visit_day)}</b>\n"
+                f"👤 {escape(str(data.get('name', '')))}\n"
+                f"📞 {escape(str(data.get('phone', '')))}{user}\n\n"
+                f"Sizga <b>{escape(visit_day)}</b> kuni sinov darsiga o‘quvchi keladi."
+            )
+            markup = None
+        else:
+            text = (
+                "🔔 <b>Yangi ariza — bepul sinov darsi</b>\n\n"
+                f"🏫 {escape(str(c.get('name', '')))}\n"
+                f"📚 {escape(str(data.get('group', '')))}\n"
+                f"👤 {escape(str(data.get('name', '')))}\n"
+                f"📞 {escape(str(data.get('phone', '')))}{user}\n\n"
+                "O‘quvchi bilan tezroq bog‘laning va holatini belgilang 👇"
+            )
+            markup = app_kb(ref.id)
         try:
-            await bot.send_message(c.get("ownerTgId"), text, reply_markup=app_kb(ref.id))
+            await bot.send_message(c.get("ownerTgId"), text, reply_markup=markup)
         except Exception as e:  # noqa: BLE001
             log.warning("Ariza %s egaga yuborilmadi: %s", ref.id, e)
     except Exception:  # noqa: BLE001
@@ -1749,7 +1958,7 @@ async def notify_waitlist(bot: Bot, cid: str, idx: int, center: dict):
             if (prefs.get("notify") or {}).get("seats") is not False:
                 await notify_user(
                     bot, uid,
-                    f"🎉 <b>{escape(str(center.get('name', '')))}</b> — «{escape(str(g.get('subject', '')))}» guruhida joy bo‘shadi!\n"
+                    f"🎉 <b>{escape(str(center.get('name', '')))}</b> — «{escape(_group_title(g))}» guruhida joy bo‘shadi!\n"
                     "Tezroq yoziling — joylar cheklangan.",
                 )
     except Exception:  # noqa: BLE001
@@ -2512,7 +2721,7 @@ def start_claim_watcher(bot: Bot, loop: asyncio.AbstractEventLoop):
 async def send_center_qr(bot: Bot, chat_id: int, cid: str, c: dict):
     name = clean_name(c.get("name"))
     link = center_link(cid)
-    sub = "Repetitor · bepul sinov darsi" if c.get("kind") == "tutor" else "O‘quv markazi · bepul sinov darsi"
+    sub = f"{_kind_label(c.get('kind'))} · bepul sinov darsi"
     png = await asyncio.to_thread(make_poster, name, link, BOT_USERNAME, sub)
     await bot.send_document(
         chat_id,
@@ -2842,7 +3051,12 @@ async def job_weekly_report(bot: Bot):
     log.info("Haftalik hisobot: %s ta markazga yuborildi", sent)
 
 
-# ---------------- To'lov eslatmalari va muddati o'tganlarni yashirish (har kuni 10:00) ----------------
+# ---------------- To'lov eslatmalari (har 5 soatda, 2 kun) va chek orqali to'lov ----------------
+def _pay_price_label(c: dict) -> tuple[str, int]:
+    t = "vip" if c.get("vip") or c.get("tariff") == "vip" else "oddiy"
+    return ("VIP" if t == "vip" else "Oddiy", tariff_price(c.get("kind"), t))
+
+
 async def job_billing(bot: Bot):
     now = datetime.now(timezone.utc)
     snaps = await asyncio.to_thread(lambda: list(CENTERS.where(filter=FieldFilter("approved", "==", True)).stream()))
@@ -2851,26 +3065,192 @@ async def job_billing(bot: Bot):
         act = billing_action(c, now)
         if not act:
             continue
-        kind, n = act
+        action, n = act
         name = escape(clean_name(c.get("name")))
         owner = c.get("ownerTgId")
-        pay_kb = InlineKeyboardMarkup(inline_keyboard=[[ubtn("💳 To‘lash — admin orqali", pay_url(c, snap.id), "success")]])
+        tariff_label, price = _pay_price_label(c)
+        pay_kb = InlineKeyboardMarkup(inline_keyboard=[[btn("💳 To‘lash", "pay", snap.id, style="success")]])
         try:
-            if kind == "remind":
-                await asyncio.to_thread(snap.reference.update, {"billingReminded": remind_key(c, n)})
-                when = "ertaga" if n == 1 else f"{n} kundan keyin"
-                await bot.send_message(owner, f"⏰ <b>{name}</b>: obuna muddati {when} tugaydi.\n"
-                                              "Xaritada qolish uchun to‘lovni admin orqali qiling.", reply_markup=pay_kb)
-            elif kind == "hide":
+            if action == "remind_due":
+                await asyncio.to_thread(snap.reference.update, {"paymentRemindedAt": firestore.SERVER_TIMESTAMP})
+                await bot.send_message(
+                    owner,
+                    f"💳 <b>Pul to‘lash muddati keldi!</b>\n\n"
+                    f"🏫 <b>{name}</b>\n"
+                    f"💼 Tarif: <b>{tariff_label}</b> — <b>{fmt_sum(price)}</b>/oy\n\n"
+                    "Pul to‘laysizmi? To‘lash uchun tugmani bosing 👇",
+                    reply_markup=pay_kb,
+                )
+            elif action == "hide":
                 await asyncio.to_thread(snap.reference.update, {"hidden": True, "hiddenAt": firestore.SERVER_TIMESTAMP})
-                await bot.send_message(owner, f"⚠️ <b>{name}</b> to‘lov muddati {n} kun oldin tugagani uchun xaritadan vaqtincha yashirildi.\n"
-                                              "Ma’lumotlaringiz o‘chirilmagan — to‘lovdan keyin darhol qaytadi.", reply_markup=pay_kb)
+                await bot.send_message(
+                    owner,
+                    f"⚠️ <b>{name}</b> to‘lov 2 kun ichida qilinmagani uchun xaritadan vaqtincha yashirildi.\n"
+                    "Ma’lumotlaringiz saqlangan — to‘lovdan keyin darhol qaytadi.",
+                    reply_markup=pay_kb,
+                )
                 await notify_admins(bot, f"🙈 <b>{name}</b> xaritadan yashirildi: to‘lov {n} kun kechikdi.\nID: <code>{snap.id}</code>")
-            elif kind == "unhide":
+            elif action == "unhide":
                 await asyncio.to_thread(snap.reference.update, {"hidden": False})
                 await bot.send_message(owner, f"✅ <b>{name}</b> yana xaritada ko‘rinmoqda. Rahmat!")
         except Exception as e:  # noqa: BLE001
-            log.info("To'lov eslatmasi (%s, %s): %s", snap.id, kind, e)
+            log.info("To'lov eslatmasi (%s, %s): %s", snap.id, action, e)
+
+
+@router.callback_query(F.data.startswith("pay:"))
+async def pay_start(call: CallbackQuery, state: FSMContext):
+    cid = call.data.split(":", 1)[1]
+    snap = await check_owner(call, cid)
+    if not snap:
+        return
+    c = as_dict(snap)
+    tariff_label, price = _pay_price_label(c)
+    card = PAYMENT_CARD or "8600 0000 0000 0000 (sozlanmagan)"
+    holder = PAYMENT_HOLDER or "Admin (bot/.env da PAYMENT_HOLDER yozing)"
+    await state.set_state(PayReceipt.receipt)
+    await state.update_data(cid=cid, price=price, tariff_label=tariff_label)
+    await call.message.answer(
+        f"💳 <b>To‘lov ma’lumotlari</b>\n\n"
+        f"🏫 <b>{escape(clean_name(c.get('name')))}</b>\n"
+        f"💼 Tarif: <b>{tariff_label}</b> — <b>{fmt_sum(price)}</b>\n\n"
+        f"💳 Karta raqami: <code>{escape(card)}</code>\n"
+        f"👤 Karta egasi: <b>{escape(holder)}</b>\n\n"
+        "Pul to‘lab, <b>chekni (rasm yoki fayl)</b> shu yerga yuboring 👇\n\n"
+        "Bekor qilish: /cancel"
+    )
+    await call.answer()
+
+
+@router.message(PayReceipt.receipt, F.photo | F.document)
+async def pay_receipt_upload(message: Message, state: FSMContext, bot: Bot):
+    data = await state.get_data()
+    cid = data.get("cid")
+    if not cid:
+        await state.clear()
+        return
+    snap = await get_center(cid)
+    c = as_dict(snap) if snap else {}
+    if not c or c.get("ownerTgId") != message.from_user.id:
+        await state.clear()
+        return await message.answer("Markaz topilmadi yoki ruxsatingiz yo‘q.")
+
+    price = int(data.get("price") or _pay_price_label(c)[1])
+    tariff_label = str(data.get("tariff_label") or _pay_price_label(c)[0])
+    req_doc = {
+        "centerId": cid,
+        "centerName": clean_name(c.get("name")),
+        "ownerTgId": message.from_user.id,
+        "ownerUsername": message.from_user.username,
+        "tariff": tariff_label,
+        "amount": price,
+        "status": "pending",
+        "createdAt": firestore.SERVER_TIMESTAMP,
+    }
+    _, req_ref = await asyncio.to_thread(PAYMENT_REQS.add, req_doc)
+    await asyncio.to_thread(CENTERS.document(cid).update, {"paymentPending": True})
+    await state.clear()
+
+    who = f"@{escape(message.from_user.username)}" if message.from_user.username else f"{escape(message.from_user.full_name)} (<code>{message.from_user.id}</code>)"
+    caption = (
+        "🧾 <b>Yangi to‘lov cheki</b>\n\n"
+        f"🏫 <b>{escape(clean_name(c.get('name')))}</b>\n"
+        f"💼 Tarif: <b>{tariff_label}</b> — <b>{fmt_sum(price)}</b>\n"
+        f"👤 {who}\n"
+        f"ID: <code>{cid}</code>"
+    )
+    admin_kb = InlineKeyboardMarkup(inline_keyboard=[[
+        btn("✅ Tasdiqlash (+1 oy)", "payok", req_ref.id, style="success"),
+        btn("❌ Rad etish", "payno", req_ref.id, style="danger"),
+    ]])
+    for admin in ADMIN_IDS:
+        try:
+            if message.photo:
+                await bot.send_photo(admin, message.photo[-1].file_id, caption=caption, reply_markup=admin_kb)
+            elif message.document:
+                await bot.send_document(admin, message.document.file_id, caption=caption, reply_markup=admin_kb)
+        except Exception as e:  # noqa: BLE001
+            log.warning("Chek adminga (%s) yuborilmadi: %s", admin, e)
+
+    await message.answer(
+        "✅ <b>Chek adminga yuborildi!</b>\n\n"
+        "Admin tasdiqlagach obunangiz yana <b>1 oyga</b> uzaytiriladi. "
+        "Tasdiqlash kutilayotgan vaqtda markazingiz xaritadan o‘chmaydi."
+    )
+
+
+@router.message(PayReceipt.receipt)
+async def pay_receipt_invalid(message: Message):
+    await message.answer("Iltimos, to‘lov chekini <b>rasm</b> yoki <b>fayl</b> ko‘rinishida yuboring.\nBekor qilish: /cancel")
+
+
+@router.callback_query(F.data.startswith(("payok:", "payno:")))
+async def pay_admin_decision(call: CallbackQuery, bot: Bot):
+    if not is_admin(call.from_user.id):
+        return await call.answer("Faqat admin uchun", show_alert=True)
+    act, req_id = call.data.split(":", 1)
+    approve = act == "payok"
+    req_ref = PAYMENT_REQS.document(req_id)
+    req = await claim_if(req_ref, lambda d: d.get("status") == "pending", {
+        "status": "approved" if approve else "rejected",
+        "decidedBy": call.from_user.id,
+        "decidedAt": firestore.SERVER_TIMESTAMP,
+    })
+    if not req:
+        return await call.answer("Bu chek allaqachon ko‘rib chiqilgan.", show_alert=True)
+
+    cid = str(req.get("centerId") or "")
+    owner = req.get("ownerTgId")
+    name = escape(str(req.get("centerName") or ""))
+    snap = await get_center(cid)
+    c = as_dict(snap) if snap else None
+
+    if approve and c:
+        now = datetime.now(timezone.utc)
+        cur_until = billing_until(c)
+        base = max(now, cur_until) if cur_until else now
+        new_until = base + timedelta(days=30)
+        await asyncio.to_thread(CENTERS.document(cid).update, {
+            "paidUntil": new_until,
+            "hidden": False,
+            "paymentPending": False,
+            "paymentRemindedAt": None,
+            "updatedAt": firestore.SERVER_TIMESTAMP,
+        })
+        verdict = f"✅ Tasdiqlandi (+1 oy, {new_until.astimezone(TASHKENT).strftime('%d.%m.%Y')} gacha)"
+        if isinstance(owner, int):
+            try:
+                await bot.send_message(
+                    owner,
+                    f"✅ <b>To‘lovingiz tasdiqlandi!</b>\n\n"
+                    f"🏫 <b>{name}</b> yana <b>1 oyga</b> faollashtirildi ({new_until.astimezone(TASHKENT).strftime('%d.%m.%Y')} gacha).",
+                    reply_markup=owner_kb(),
+                )
+            except Exception as e:  # noqa: BLE001
+                log.info("To'lov tasdig'i egaga yuborilmadi (%s): %s", owner, e)
+    else:
+        if c:
+            await asyncio.to_thread(CENTERS.document(cid).update, {"paymentPending": False})
+        verdict = "❌ Rad etildi"
+        if isinstance(owner, int):
+            try:
+                await bot.send_message(
+                    owner,
+                    f"❌ <b>{name}</b> bo‘yicha yuborilgan chek tasdiqlanmadi.\n"
+                    "Iltimos, chekni tekshirib qayta yuboring yoki admin bilan bog‘laning.",
+                    reply_markup=InlineKeyboardMarkup(inline_keyboard=[[btn("💳 Qayta to‘lash", "pay", cid, style="success")]]),
+                )
+            except Exception as e:  # noqa: BLE001
+                log.info("To'lov rad javobi egaga yuborilmadi (%s): %s", owner, e)
+
+    try:
+        cap = (call.message.html_text or call.message.caption or "") + f"\n\n<b>{verdict}</b>"
+        if call.message.caption is not None:
+            await call.message.edit_caption(caption=cap[:1024], reply_markup=None)
+        else:
+            await call.message.edit_text(cap[:4096], reply_markup=None)
+    except (TelegramBadRequest, AttributeError):
+        pass
+    await call.answer(verdict[:180])
 
 
 # ======================= Ota-onalar: kuzatuvlar, baholar, inline rejim =======================
@@ -3055,7 +3435,7 @@ async def inline_centers() -> list[dict]:
         c = as_dict(s)
         if c.get("hidden") or c.get("paused"):
             continue
-        items.append({"id": s.id, "name": clean_name(c.get("name")), "groups": c.get("groups") or [], "vip": bool(c.get("vip")),
+        items.append({"id": s.id, "kind": c.get("kind"), "name": clean_name(c.get("name")), "groups": c.get("groups") or [], "vip": bool(c.get("vip")),
                       "photoUrl": c.get("photoUrl"), "address": c.get("address", ""),
                       "rating": display_rating(c.get("ratingSum"), c.get("ratingCount"))})
     _inline_cache.update(at=time.time(), items=items)
@@ -3064,11 +3444,12 @@ async def inline_centers() -> list[dict]:
 
 def inline_result(c: dict, mini_app: bool = True) -> InlineQueryResultArticle:
     groups = c["groups"]
-    free = sum(int(g.get("freeSeats") or 0) for g in groups)
+    is_school = c.get("kind") == "school"
+    free = sum(1 if _group_has_seats(g) else 0 for g in groups) if is_school else sum(int(g.get("freeSeats") or 0) for g in groups)
     prices = [g.get("price") or 0 for g in groups if (g.get("price") or 0) > 0]
-    subjects = ", ".join(dict.fromkeys(str(g.get("subject", "")) for g in groups if g.get("subject")))
+    subjects = ", ".join(dict.fromkeys(s for g in groups for s in _group_subjects(g)))
     price = f"{fmt_sum(min(prices))} dan" if prices else "narxini so‘rang"
-    seats = f"🪑 {free} bo‘sh joy" if free else "joy hozircha yo‘q"
+    seats = ("🪑 bo‘sh o‘rin bor" if free else "bo‘sh o‘rin yo‘q") if is_school else (f"🪑 {free} bo‘sh joy" if free else "joy hozircha yo‘q")
     rating = f" · ⭐ {c['rating']}" if c.get("rating") else ""
     thumb = c["photoUrl"] if str(c.get("photoUrl") or "").startswith("https://") else urljoin(WEBAPP_URL.split("?")[0], "icon-192.png")
     text = (f"🏫 <b>{escape(c['name'])}</b>{' 👑' if c.get('vip') else ''}\n📚 {escape(subjects or '—')}\n"
@@ -3176,12 +3557,13 @@ async def job_backup(bot: Bot):
 # (nom, tekshiruvchi) — tekshiruvchi(now, oxirgi_sana) -> bool
 SCHEDULED_JOBS = [
     ("backup", lambda now, last: due_daily(now, 3, 0, last), job_backup),
-    ("billing", lambda now, last: due_daily(now, 10, 0, last), job_billing),
     ("weeklyReport", lambda now, last: due_weekly(now, 0, 9, 0, last), job_weekly_report),
 ]
+BILLING_CHECK_EVERY = 15 * 60  # har 15 daqiqada 5 soatlik to'lov eslatmalari va 2 kunlik yashirishni tekshiradi
 
 
 async def scheduler_loop(bot: Bot):
+    last_billing = 0.0
     while True:
         try:
             now = datetime.now(timezone.utc)
@@ -3196,6 +3578,12 @@ async def scheduler_loop(bot: Bot):
                     await job(bot)
                 except Exception:  # noqa: BLE001
                     log.exception("Rejali ish xatosi: %s", name)
+            if time.time() - last_billing >= BILLING_CHECK_EVERY:
+                last_billing = time.time()
+                try:
+                    await job_billing(bot)
+                except Exception:  # noqa: BLE001
+                    log.exception("To'lov tekshiruvi xatosi")
         except Exception:  # noqa: BLE001
             log.exception("Rejalashtiruvchi xatosi")
         await asyncio.sleep(SCHEDULE_CHECK_EVERY)

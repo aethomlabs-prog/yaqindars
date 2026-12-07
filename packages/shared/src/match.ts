@@ -1,6 +1,6 @@
 /* Qoidaga asoslangan qidiruv: qidiruv sahifasi va AI chat zaxira rejimi uchun. */
 import { distanceKm } from "./geo";
-import { fmtSum } from "./format";
+import { fmtSum, groupHasSeats, groupSubjects } from "./format";
 import type { Center, Day, LatLng } from "./types";
 
 
@@ -103,19 +103,23 @@ export function findMatches(centers: Center[], p: Parsed, pos: LatLng, limit = 3
   for (const c of centers) {
     const idx: number[] = [];
     c.groups.forEach((g, i) => {
-      if (p.subject && g.subject !== p.subject) return;
+      if (p.subject && !groupSubjects(g).includes(p.subject)) return;
       if (p.maxPrice && g.price > p.maxPrice) return;
       if (p.days.length && !g.days.some((d) => p.days.includes(d))) return;
-      if (p.freeOnly && g.freeSeats <= 0) return;
+      if (p.freeOnly && !groupHasSeats(g)) return;
       idx.push(i);
     });
-    const nameHit = name.length >= 3 && c.name.toLowerCase().includes(name);
+    const nameHit =
+      name.length >= 3 &&
+      (c.name.toLowerCase().includes(name) ||
+        (c.kind === "school" && (name.includes("maktab") || name.includes("xususiy"))) ||
+        c.groups.some((g) => (g.name ?? "").toLowerCase().includes(name)));
     if (idx.length || nameHit) list.push({ center: c, groupIndexes: idx.length ? idx : c.groups.map((_, i) => i), km: distanceKm(pos, c) });
   }
   list.sort((a, b) => {
     if (!p.nearest && a.center.vip !== b.center.vip) return a.center.vip ? -1 : 1;
-    const freeA = a.groupIndexes.some((i) => a.center.groups[i].freeSeats > 0) ? 0 : 1;
-    const freeB = b.groupIndexes.some((i) => b.center.groups[i].freeSeats > 0) ? 0 : 1;
+    const freeA = a.groupIndexes.some((i) => groupHasSeats(a.center.groups[i])) ? 0 : 1;
+    const freeB = b.groupIndexes.some((i) => groupHasSeats(b.center.groups[i])) ? 0 : 1;
     return freeA - freeB || a.km - b.km;
   });
   return list.slice(0, limit);

@@ -37,7 +37,8 @@ import { ruleBasedReply } from "./match";
 import { initData, tgUser } from "./telegram";
 import { WATCH_LIMIT } from "./watch";
 import { isPhotoData, PHOTO_MAX } from "./image";
-import type { Application, AppStatus, Center, Chat, Child, Day, Message, Watch } from "./types";
+import { groupSubjects, groupTitle } from "./format";
+import type { Application, AppStatus, Center, Chat, Child, Day, Group, Message, Watch } from "./types";
 
 const ms = (t: unknown): number => {
   const ts = t as Timestamp | null | undefined;
@@ -63,14 +64,22 @@ function toCenter(id: string, d: DocumentData): Center {
     ageFrom: num(d.ageFrom),
     ageTo: num(d.ageTo),
     photoUrl: typeof d.photoUrl === "string" && d.photoUrl.startsWith("https://") ? d.photoUrl : null,
-    kind: d.kind === "tutor" ? "tutor" : "center",
-    groups: (Array.isArray(d.groups) ? d.groups : []).map((g: DocumentData) => ({
-      subject: str(g.subject, 40) || "Boshqa",
-      days: (Array.isArray(g.days) ? g.days : []) as Day[],
-      time: str(g.time, 20),
-      price: Number(g.price) || 0,
-      freeSeats: Number(g.freeSeats) || 0
-    })),
+    kind: d.kind === "tutor" ? "tutor" : d.kind === "school" ? "school" : "center",
+    groups: (Array.isArray(d.groups) ? d.groups : []).map((g: DocumentData): Group => {
+      const subjects = Array.isArray(g.subjects) ? g.subjects.map((s: unknown) => str(s, 40)).filter(Boolean) : undefined;
+      const name = str(g.name, 50) || undefined;
+      const hasFreeSeats = typeof g.hasFreeSeats === "boolean" ? g.hasFreeSeats : undefined;
+      return {
+        ...(name ? { name } : {}),
+        subject: str(g.subject, 40) || subjects?.[0] || "Boshqa",
+        ...(subjects?.length ? { subjects } : {}),
+        days: (Array.isArray(g.days) ? g.days : []) as Day[],
+        time: str(g.time, 20),
+        price: Number(g.price) || 0,
+        freeSeats: Number(g.freeSeats) || 0,
+        ...(hasFreeSeats !== undefined ? { hasFreeSeats } : {})
+      };
+    }),
     teachers: (Array.isArray(d.teachers) ? d.teachers : []).slice(0, 12).map((t: DocumentData) => ({
       name: str(t.name, 60),
       subject: str(t.subject, 40),
@@ -81,7 +90,8 @@ function toCenter(id: string, d: DocumentData): Center {
     claimed: d.claimed !== false,
     verified: d.verified === true,
     verifiedMs: ms(d.verifiedAt) || null,
-    photoCount: Math.max(0, Math.min(PHOTO_MAX, num(d.photoCount) ?? 0))
+    photoCount: Math.max(0, Math.min(PHOTO_MAX, num(d.photoCount) ?? 0)),
+    freeForever: d.freeForever === true
   };
 }
 
@@ -100,7 +110,8 @@ function toApp(id: string, d: DocumentData): Application {
     comment: str(d.comment, 300),
     status: STATUSES.includes(d.status) ? d.status : "new",
     createdMs: ms(d.createdAt) || Date.now(),
-    trialMs: ms(d.trialAt) || null
+    trialMs: ms(d.trialAt) || null,
+    visitDay: typeof d.visitDay === "string" ? d.visitDay : null
   };
 }
 
@@ -310,7 +321,16 @@ export async function createFirebaseBackend(): Promise<Backend> {
         },
         async saveGroups(centerId, groups) {
           await updateDoc(doc(db, "centers", centerId), {
-            groups: groups.map((g) => ({ subject: g.subject, days: g.days, time: g.time, price: g.price, freeSeats: g.freeSeats })),
+            groups: groups.map((g) => ({
+              ...(g.name ? { name: g.name.slice(0, 50) } : {}),
+              subject: g.subject,
+              ...(g.subjects?.length ? { subjects: g.subjects.slice(0, 20) } : {}),
+              days: g.days,
+              time: g.time,
+              price: g.price,
+              freeSeats: g.freeSeats,
+              ...(typeof g.hasFreeSeats === "boolean" ? { hasFreeSeats: g.hasFreeSeats } : {})
+            })),
             updatedAt: serverTimestamp()
           });
         },
@@ -455,6 +475,13 @@ export async function createFirebaseBackend(): Promise<Backend> {
         async setPaused(c, on) {
           await updateDoc(doc(db, "centers", c.id), { paused: on, pausedAt: on ? serverTimestamp() : null, updatedAt: serverTimestamp() });
         },
+        async setFreeForever(c, on) {
+          await updateDoc(doc(db, "centers", c.id), {
+            freeForever: on,
+            ...(on && c.hidden ? { hidden: false } : {}),
+            updatedAt: serverTimestamp()
+          });
+        },
         async deleteCenter(c) {
           // Admin SDK bilan bot o'chiradi: markaz + rasmlar, arizalar, chatlar, statistika
           await addDoc(collection(db, "botRequests"), { type: "deleteCenter", centerId: c.id, tgId, status: "pending", createdAt: serverTimestamp() });
@@ -552,15 +579,17 @@ export async function createFirebaseBackend(): Promise<Backend> {
 
     async submitApplication(input: ApplyInput) {
       const g = input.center.groups[input.groupIndex];
+      const whenOrSubjects = g.days.length || g.time ? [g.days.join(", "), g.time].filter(Boolean).join(" · ") : groupSubjects(g).join(", ");
       const data = {
         centerId: input.center.id,
         centerName: input.center.name.slice(0, 100),
-        group: `${g.subject} · ${g.days.join(", ")} · ${g.time}`.slice(0, 120),
+        group: [groupTitle(g), whenOrSubjects].filter(Boolean).join(" · ").slice(0, 120),
         groupIndex: input.groupIndex,
         name: input.name.slice(0, 60),
         phone: input.phone,
         childId: input.childId,
         comment: input.comment.slice(0, 300),
+        ...(input.visitDay ? { visitDay: input.visitDay.slice(0, 30) } : {}),
         tgUserId: tgId,
         tgUsername: tgUser?.username ?? null,
         source: appSource(),

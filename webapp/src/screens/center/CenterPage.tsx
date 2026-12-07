@@ -1,6 +1,6 @@
 /* Markaz / repetitor sahifasi: tez amallar, guruhlar, ma’lumot, sharhlar, ariza. */
 import { EmptyState, SeatChip } from "../../components/motion";
-import { AlertTriangle, BellPlus, Clock, Heart, KeyRound, MapPin, MessageCircle, Navigation, Phone, Share, Star, Users } from "lucide-react";
+import { AlertTriangle, BellPlus, ChevronDown, Clock, Heart, KeyRound, MapPin, MessageCircle, Navigation, Phone, Share, Star, Users } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Rating, UnverifiedBadge } from "../../components/cards";
 import { Carousel } from "../../components/Carousel";
@@ -9,7 +9,7 @@ import { Avatar, Button, VipBadge } from "../../components/ios/controls";
 import { Section } from "../../components/ios/Grouped";
 import { listItem } from "../../components/ios/motion";
 import { Page } from "../../components/ios/Page";
-import { fmtDate, fmtPriceFrom, fmtSum, groupWhen, isStale, updatedText } from "../../lib/format";
+import { fmtDate, fmtGroupPrice, fmtPriceFrom, fmtSum, fmtTimeRange, groupHasSeats, groupSubjects, groupTitle, isStale, kindLabel, updatedText } from "../../lib/format";
 import { priceLevel, subjectMedians } from "../../lib/price";
 import { distanceKm, formatDistance, routeUrl } from "../../lib/geo";
 import { haptic, openLink, openTelegramLink, tg } from "../../lib/telegram";
@@ -73,6 +73,14 @@ export function CenterPage({ centerId }: { centerId: string }) {
   const [claimState, setClaimState] = useState<"idle" | "busy" | "sent">("idle");
   const [trustOpen, setTrustOpen] = useState(false);
   const [photos, setPhotos] = useState<string[] | null>(null);
+  const [openSubjects, setOpenSubjects] = useState<Set<string>>(new Set());
+  const toggleSubject = (s: string) =>
+    setOpenSubjects((prev) => {
+      const next = new Set(prev);
+      if (next.has(s)) next.delete(s);
+      else next.add(s);
+      return next;
+    });
 
   // Rasmlar faqat sahifa ochilganda yuklanadi (ro‘yxat va xarita yengil qoladi)
   useEffect(() => {
@@ -118,8 +126,8 @@ export function CenterPage({ centerId }: { centerId: string }) {
   const fav = favorites.includes(c.id);
   const stale = isStale(c.updatedMs);
   const minPrice = c.groups.length ? Math.min(...c.groups.map((g) => g.price)) : 0;
-  const freeTotal = c.groups.reduce((sum, g) => sum + g.freeSeats, 0);
-  const firstFree = Math.max(0, c.groups.findIndex((g) => g.freeSeats > 0));
+  const freeTotal = c.groups.reduce((sum, g) => sum + (groupHasSeats(g) ? Math.max(1, g.freeSeats) : 0), 0);
+  const firstFree = Math.max(0, c.groups.findIndex((g) => groupHasSeats(g)));
   const title = c.name.replace(/^Namuna:\s*/, "");
 
   const openApply = (gi: number) => {
@@ -216,7 +224,7 @@ export function CenterPage({ centerId }: { centerId: string }) {
           <div className="blur-bar hairline-t absolute inset-x-0 bottom-0 z-20 flex items-center gap-3 px-4 pt-3" style={{ paddingBottom: "calc(12px + var(--safe-bottom))" }}>
             <div className="min-w-0 flex-1">
               <div className="text-caption text-ink2">Oyiga</div>
-              <div className="tnum truncate text-headline">{fmtPriceFrom(minPrice)}</div>
+              <div className="tnum truncate text-headline">{fmtPriceFrom(minPrice, c.claimed)}</div>
             </div>
             <Button kind="green" onClick={() => openApply(firstFree)}>
               Bepul sinov darsi
@@ -253,19 +261,23 @@ export function CenterPage({ centerId }: { centerId: string }) {
             {c.rating ? <Rating value={c.rating} count={c.reviewsCount} /> : <span className="rounded-full bg-green-soft px-2 py-0.5 text-caption font-semibold text-green-text">Yangi</span>}
           </div>
           <p className="mt-1.5 text-footnote text-ink2">
-            {c.kind === "tutor" ? "Repetitor" : "O‘quv markazi"} · <span className="tnum">{formatDistance(km)}</span>{c.address ? ` · ${c.address}` : ""}
+            {kindLabel(c.kind)} · <span className="tnum">{formatDistance(km)}</span>{c.address ? ` · ${c.address}` : ""}
           </p>
         </div>
 
         {/* Asosiy uch fakt: narx, bo‘sh joy, yosh */}
         <div className="mx-4 mt-4 grid grid-cols-3 gap-2 text-center">
           <div className="rounded-[14px] bg-card px-2 py-2.5">
-            <div className="tnum truncate text-subhead font-semibold">{minPrice > 0 ? `${Math.round(minPrice / 1000)} ming` : "—"}</div>
-            <div className="text-caption text-ink2">oyiga, dan</div>
+            <div className="tnum truncate text-subhead font-semibold">
+              {c.groups.length === 0 ? "—" : minPrice > 0 ? `${Math.round(minPrice / 1000)} ming` : c.claimed ? "Bepul" : "—"}
+            </div>
+            <div className="text-caption text-ink2">{minPrice === 0 && c.claimed ? "0 so‘m" : "oyiga, dan"}</div>
           </div>
           <div className="rounded-[14px] bg-card px-2 py-2.5">
-            <div className={`tnum text-subhead font-semibold ${freeTotal ? "text-green-text" : "text-red-text"}`}>{freeTotal || "Yo‘q"}</div>
-            <div className="text-caption text-ink2">bo‘sh joy</div>
+            <div className={`tnum text-subhead font-semibold ${freeTotal ? "text-green-text" : "text-red-text"}`}>
+              {c.kind === "school" ? (freeTotal ? "Bor" : "Yo‘q") : freeTotal || "Yo‘q"}
+            </div>
+            <div className="text-caption text-ink2">{c.kind === "school" ? "bo‘sh o‘rin" : "bo‘sh joy"}</div>
           </div>
           <div className="rounded-[14px] bg-card px-2 py-2.5">
             <div className="tnum text-subhead font-semibold">{c.ageFrom != null && c.ageTo != null ? `${c.ageFrom}–${c.ageTo}` : "—"}</div>
@@ -304,55 +316,142 @@ export function CenterPage({ centerId }: { centerId: string }) {
         {/* Guruhlar */}
         <h2 className="mb-2 mt-7 px-5 text-title">Guruhlar</h2>
         <div className="mx-4 space-y-2.5">
-          {c.groups.map((g, i) => (
-            <div key={i} {...listItem(i)} className="rounded-card bg-card p-4 shadow-card">
-              <div className="flex items-start gap-3">
-                <SubjectIcon name={g.subject} size={44} />
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="truncate text-headline">{g.subject}</span>
-                    <span className="tnum shrink-0 text-headline">{g.price > 0 ? fmtSum(g.price) : "Narxini so‘rang"}</span>
-                  </div>
-                  <div className="tnum mt-0.5 flex items-center gap-1.5 text-footnote text-ink2">
-                    <Clock size={13} aria-hidden /> {groupWhen(g)}
-                  </div>
-                  <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                    <SeatChip count={g.freeSeats} />
-                    {(() => {
-                      const m = medians.get(g.subject);
-                      const lv = m ? priceLevel(g.price, m.median) : "avg";
-                      return lv === "avg" ? null : (
-                        <span className={`rounded-full px-2 py-0.5 text-caption font-medium ${lv === "cheap" ? "bg-green-soft text-green-text" : "bg-gold-soft text-gold-text"}`}>
-                          {lv === "cheap" ? "O‘rtachadan arzon" : "O‘rtachadan qimmat"}
-                        </span>
-                      );
-                    })()}
-                  </div>
-                  {medians.get(g.subject) && (
-                    <div className="tnum mt-1.5 text-caption text-ink3">
-                      Rishtonda {g.subject.toLowerCase()} o‘rtacha ≈ {fmtSum(medians.get(g.subject)!.median)}
+          {c.kind === "school" ? (
+            c.groups.map((g, i) => {
+              const subs = groupSubjects(g);
+              const hasFree = groupHasSeats(g);
+              return (
+                <div key={i} {...listItem(i)} className="rounded-card bg-card p-4 shadow-card">
+                  <div className="flex items-start gap-3">
+                    <SubjectIcon name={subs[0] ?? g.subject} size={44} />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate text-headline">{groupTitle(g)}</span>
+                        <span className="tnum shrink-0 text-headline">{fmtGroupPrice(g.price, c.claimed)}</span>
+                      </div>
+                      <div className="mt-1 flex flex-wrap gap-1.5">
+                        {subs.map((s) => (
+                          <span key={s} className="rounded-full bg-card2 px-2 py-0.5 text-caption text-ink2">
+                            {s}
+                          </span>
+                        ))}
+                      </div>
+                      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                        <SeatChip count={hasFree ? Math.max(1, g.freeSeats) : 0} mode="bool" />
+                      </div>
                     </div>
-                  )}
+                  </div>
+                  <div className="mt-3 flex gap-2">
+                    {hasFree ? (
+                      <Button kind="tinted" size="md" className="flex-1" onClick={() => openApply(i)}>
+                        Sinov darsiga yozilish
+                      </Button>
+                    ) : (
+                      <>
+                        <Button kind="gray" size="md" className="flex-1" disabled={waiting.has(i)} onClick={() => waitlist(i)}>
+                          <BellPlus size={17} aria-hidden /> {waiting.has(i) ? "Navbatdasiz" : "Joy bo‘shasa xabar ber"}
+                        </Button>
+                        <Button kind="plain" size="md" onClick={() => openApply(i)}>
+                          Ariza
+                        </Button>
+                      </>
+                    )}
+                  </div>
                 </div>
-              </div>
-              <div className="mt-3 flex gap-2">
-                {g.freeSeats > 0 ? (
-                  <Button kind="tinted" size="md" className="flex-1" onClick={() => openApply(i)}>
-                    Sinov darsiga yozilish
-                  </Button>
-                ) : (
-                  <>
-                    <Button kind="gray" size="md" className="flex-1" disabled={waiting.has(i)} onClick={() => waitlist(i)}>
-                      <BellPlus size={17} aria-hidden /> {waiting.has(i) ? "Navbatdasiz" : "Joy bo‘shasa xabar ber"}
-                    </Button>
-                    <Button kind="plain" size="md" onClick={() => openApply(i)}>
-                      Ariza
-                    </Button>
-                  </>
-                )}
-              </div>
-            </div>
-          ))}
+              );
+            })
+          ) : (
+            (() => {
+              const grouped = new Map<string, { g: (typeof c.groups)[number]; gi: number }[]>();
+              c.groups.forEach((g, gi) => {
+                grouped.set(g.subject, [...(grouped.get(g.subject) ?? []), { g, gi }]);
+              });
+              return [...grouped.entries()].map(([subject, items], idx) => {
+                const open = openSubjects.has(subject);
+                const prices = items.map((x) => x.g.price);
+                const subMin = Math.min(...prices);
+                const samePrice = prices.every((p) => p === subMin);
+                const priceText = samePrice ? fmtGroupPrice(subMin, c.claimed) : fmtPriceFrom(subMin, c.claimed);
+                const m = medians.get(subject);
+                const lv = m ? priceLevel(subMin, m.median) : "avg";
+                return (
+                  <div key={subject} {...listItem(idx)} className="overflow-hidden rounded-card bg-card shadow-card">
+                    <button
+                      type="button"
+                      aria-expanded={open}
+                      onClick={() => (haptic.selection(), toggleSubject(subject))}
+                      className="focus-ring flex w-full items-center gap-3 p-4 text-left active:bg-fill/40"
+                    >
+                      <SubjectIcon name={subject} size={44} />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate text-headline">{subject}</span>
+                          <span className="tnum shrink-0 text-headline">{priceText}</span>
+                        </div>
+                        <div className="mt-0.5 flex items-center gap-2 text-footnote text-ink2">
+                          <span>{items.length} ta jadval · kunlar va soatlar</span>
+                        </div>
+                      </div>
+                      <ChevronDown size={19} className={`shrink-0 text-ink3 transition-transform duration-200 ${open ? "rotate-180" : ""}`} aria-hidden />
+                    </button>
+
+                    {open && (
+                      <div className="space-y-2.5 border-t border-[var(--sep)] bg-card2/50 p-3.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                          <span className="text-caption font-semibold uppercase tracking-wide text-ink2">Guruhlar jadvali</span>
+                          {lv !== "avg" && (
+                            <span className={`rounded-full px-2 py-0.5 text-caption font-medium ${lv === "cheap" ? "bg-green-soft text-green-text" : "bg-gold-soft text-gold-text"}`}>
+                              {lv === "cheap" ? "O‘rtachadan arzon" : "O‘rtachadan qimmat"}
+                            </span>
+                          )}
+                        </div>
+                        {m && (
+                          <div className="tnum px-1 text-caption text-ink3">
+                            Rishtonda {subject.toLowerCase()} o‘rtacha ≈ {fmtSum(m.median)}
+                          </div>
+                        )}
+                        {items.map(({ g, gi }) => {
+                          const hasFree = groupHasSeats(g);
+                          return (
+                            <div key={gi} className="rounded-[14px] bg-card p-3.5 shadow-card">
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="min-w-0 flex-1">
+                                  <div className="tnum flex items-center gap-1.5 text-subhead font-semibold text-ink">
+                                    <Clock size={14} className="shrink-0 text-tint" aria-hidden />
+                                    <span>{g.days.length || g.time ? [g.days.join(", "), fmtTimeRange(g.time)].filter(Boolean).join(" · ") : "Vaqtini qo‘ng‘iroq qilib aniqlang"}</span>
+                                  </div>
+                                  <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                                    <SeatChip count={hasFree ? Math.max(1, g.freeSeats) : 0} />
+                                    {!samePrice && <span className="tnum text-footnote font-medium text-ink2">{fmtGroupPrice(g.price, c.claimed)}</span>}
+                                  </div>
+                                </div>
+                              </div>
+                              <div className="mt-3 flex gap-2">
+                                {hasFree ? (
+                                  <Button kind="tinted" size="md" className="flex-1" onClick={() => openApply(gi)}>
+                                    Sinov darsiga yozilish
+                                  </Button>
+                                ) : (
+                                  <>
+                                    <Button kind="gray" size="md" className="flex-1" disabled={waiting.has(gi)} onClick={() => waitlist(gi)}>
+                                      <BellPlus size={17} aria-hidden /> {waiting.has(gi) ? "Navbatdasiz" : "Joy bo‘shasa xabar ber"}
+                                    </Button>
+                                    <Button kind="plain" size="md" onClick={() => openApply(gi)}>
+                                      Ariza
+                                    </Button>
+                                  </>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              });
+            })()
+          )}
           {!c.groups.length && <p className="px-1 text-subhead text-ink2">Hozircha guruhlar qo‘shilmagan.</p>}
         </div>
 

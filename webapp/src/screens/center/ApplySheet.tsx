@@ -4,9 +4,20 @@ import { useEffect, useState } from "react";
 import { SubjectIcon } from "../../components/brand";
 import { Button, Chip } from "../../components/ios/controls";
 import { Sheet } from "../../components/ios/Sheet";
-import { fmtSum, groupWhen, maskPhone, normalizePhone } from "../../lib/format";
+import { fmtGroupPrice, groupHasSeats, groupSubjects, groupTitle, groupWhen, maskPhone, normalizePhone } from "../../lib/format";
 import { haptic, inTelegram, tgUser, useMainButton } from "../../lib/telegram";
-import type { Center } from "../../lib/types";
+import type { Center, Day } from "../../lib/types";
+
+const DAY_LABELS: Record<Day, string> = {
+  Du: "Dushanba",
+  Se: "Seshanba",
+  Ch: "Chorshanba",
+  Pa: "Payshanba",
+  Ju: "Juma",
+  Sh: "Shanba",
+  Ya: "Yakshanba"
+};
+const DEFAULT_DAYS: Day[] = ["Du", "Se", "Ch", "Pa", "Ju", "Sh"];
 import { submitApplication, useApp, useProfile } from "../../store/app";
 import { useNav } from "../../store/nav";
 
@@ -37,6 +48,7 @@ export function ApplySheet({ center, groupIndex, open, onClose }: { center: Cent
   const push = useNav((s) => s.push);
 
   const [gi, setGi] = useState(groupIndex);
+  const [visitDay, setVisitDay] = useState("");
   const [childId, setChildId] = useState<string | null>(children[0]?.id ?? null);
   const [name, setName] = useState(tgUser ? [tgUser.first_name, tgUser.last_name].filter(Boolean).join(" ") : "");
   const [phone, setPhone] = useState(() => (readPhone() ? maskPhone(readPhone()) : "+998 "));
@@ -53,9 +65,11 @@ export function ApplySheet({ center, groupIndex, open, onClose }: { center: Cent
   }, [open, groupIndex]);
 
   const g = center.groups[gi];
+  const dayOptions = (g?.days.length ? g.days : DEFAULT_DAYS).map((d) => DAY_LABELS[d]);
+  const chosenDay = dayOptions.includes(visitDay) ? visitDay : dayOptions[0] ?? "";
   const phoneOk = normalizePhone(phone);
   const nameOk = name.trim().length >= 2;
-  const valid = !!phoneOk && nameOk && !!g;
+  const valid = !!phoneOk && nameOk && !!g && !!chosenDay;
 
   const submit = async () => {
     setTouched(true);
@@ -65,7 +79,7 @@ export function ApplySheet({ center, groupIndex, open, onClose }: { center: Cent
     }
     setBusy(true);
     try {
-      await submitApplication({ center, groupIndex: gi, name: name.trim(), phone: phoneOk!, childId, comment: comment.trim() });
+      await submitApplication({ center, groupIndex: gi, name: name.trim(), phone: phoneOk!, childId, comment: comment.trim(), visitDay: chosenDay });
       try {
         localStorage.setItem(PHONE_KEY, phoneOk!);
       } catch {
@@ -111,6 +125,9 @@ export function ApplySheet({ center, groupIndex, open, onClose }: { center: Cent
               <span className="block px-1 text-footnote font-medium text-ink2">Guruh</span>
               {center.groups.map((x, i) => {
                 const active = i === gi;
+                const subs = groupSubjects(x);
+                const isSchoolGroup = center.kind === "school" || Boolean(x.name);
+                const hasFree = groupHasSeats(x);
                 return (
                   <button
                     key={i}
@@ -122,17 +139,30 @@ export function ApplySheet({ center, groupIndex, open, onClose }: { center: Cent
                     }}
                     className={`focus-ring flex w-full items-center gap-3 rounded-[14px] p-3 text-left transition-colors ${active ? "bg-tint/10 ring-2 ring-tint" : "bg-card2"}`}
                   >
-                    <SubjectIcon name={x.subject} size={38} />
+                    <SubjectIcon name={subs[0] ?? x.subject} size={38} />
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-headline">{x.subject}</span>
+                      <span className="block truncate text-headline">{groupTitle(x)}</span>
                       <span className="tnum block truncate text-footnote text-ink2">
-                        {groupWhen(x)} · {x.price > 0 ? fmtSum(x.price) : "narxini so‘rang"}
+                        {isSchoolGroup ? subs.join(", ") : groupWhen(x)} · {fmtGroupPrice(x.price, center.claimed)}
                       </span>
                     </span>
-                    <SeatChip count={x.freeSeats} />
+                    <SeatChip count={hasFree ? Math.max(1, x.freeSeats) : 0} mode={isSchoolGroup ? "bool" : "count"} />
                   </button>
                 );
               })}
+            </div>
+          )}
+
+          {dayOptions.length > 0 && (
+            <div>
+              <span className="mb-1.5 block px-1 text-footnote font-medium text-ink2">Qachon borasiz? (kunni tanlang)</span>
+              <div className="flex flex-wrap gap-2">
+                {dayOptions.map((day) => (
+                  <Chip key={day} active={chosenDay === day} onClick={() => (haptic.selection(), setVisitDay(day))}>
+                    {day}
+                  </Chip>
+                ))}
+              </div>
             </div>
           )}
 
@@ -177,7 +207,7 @@ export function ApplySheet({ center, groupIndex, open, onClose }: { center: Cent
             />
           </Field>
 
-          {g && g.freeSeats <= 0 && (
+          {g && !groupHasSeats(g) && (
             <p className="rounded-[12px] bg-gold-soft p-3 text-footnote text-gold-text">Bu guruhda hozir joy yo‘q — markaz sizni navbatga qo‘yadi yoki boshqa guruh taklif qiladi.</p>
           )}
           <p className="px-1 text-footnote text-ink3">Raqamingiz faqat shu markazga yuboriladi.</p>
@@ -186,11 +216,11 @@ export function ApplySheet({ center, groupIndex, open, onClose }: { center: Cent
     </Sheet>
     <SuccessSheet
       open={done}
-      text={`${center.name.replace(/^Namuna:\s*/, "")} siz bilan tez orada bog‘lanadi`}
+      text={`Tanlangan kunda (${chosenDay}) sinov darsiga borishingiz mumkin — markazga xabar yuborildi`}
       details={[
         { label: "Markaz", value: center.name.replace(/^Namuna:\s*/, "") },
-        { label: "Guruh", value: g ? [g.subject, g.time.split("–")[0]].filter(Boolean).join(" · ") : "—" },
-        { label: "Sinov darsi", value: "Markaz tasdiqlaydi" }
+        { label: "Guruh", value: g ? groupTitle(g) : "—" },
+        { label: "Sinov darsi kuni", value: chosenDay || "—" }
       ]}
       actionLabel="Arizalarimni ko‘rish"
       onClose={() => {

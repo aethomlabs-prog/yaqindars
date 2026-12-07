@@ -8,7 +8,7 @@ import hmac
 from datetime import datetime, timezone
 from urllib.parse import urlencode
 
-from parsers import ai_catalog, parse_ai_reply, RegError, next_lesson, normalize_phone, parse_days, parse_int, parse_registration, parse_time, validate_init_data
+from parsers import ai_catalog, parse_ai_reply, RegError, next_lesson, normalize_phone, parse_days, parse_int, parse_registration, parse_time, tariff_price, validate_init_data
 
 
 class DaysTest(unittest.TestCase):
@@ -96,6 +96,8 @@ class RegistrationTest(unittest.TestCase):
         self.assertEqual(r["phone"], "+998901234567")
         self.assertEqual(r["groups"][0], {"subject": "Ingliz tili", "days": ["Du", "Ch", "Ju"], "time": "16:00–17:30", "price": 300000, "freeSeats": 3})
         self.assertEqual(r["teachers"][0]["experience"], 8)
+        r0 = parse_registration(_reg(g=[["Matematika", "Du,Ch", "08:00–09:30", 0, 5]]))
+        self.assertEqual(r0["groups"][0]["price"], 0)
 
     def test_rejects(self):
         bad = [
@@ -118,6 +120,24 @@ class RegistrationTest(unittest.TestCase):
         self.assertEqual(r["address"], "")
         self.assertEqual(r["photoIds"], ["AbCdEf0123456789xyzW", "Q1w2E3r4T5y6U7i8O9p0"])
         self.assertEqual(parse_registration(_reg())["photoIds"], [])
+
+    def test_private_school_registration(self):
+        r = parse_registration(_reg(k="school", t="oddiy", g=[["1-sinf", ["Matematika", "Ingliz tili", "Matematika"], 1200000, 1]]))
+        self.assertEqual(r["kind"], "school")
+        self.assertEqual(tariff_price(r["kind"], r["tariff"]), 75_000)
+        self.assertEqual(r["groups"][0], {
+            "name": "1-sinf",
+            "subject": "Matematika",
+            "subjects": ["Matematika", "Ingliz tili"],
+            "days": [],
+            "time": "",
+            "price": 1200000,
+            "freeSeats": 1,
+            "hasFreeSeats": True,
+        })
+        for bad in [_reg(k="school", g=[["1", ["Matematika"], 1200000, 1]]), _reg(k="school", g=[["1-sinf", [], 1200000, 1]])]:
+            with self.assertRaises(RegError):
+                parse_registration(bad)
 
 
 TOKEN = "123:ABC"

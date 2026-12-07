@@ -12,6 +12,7 @@ import { WatchButton } from "../../components/WatchButton";
 import { PIN_PATH } from "../../components/brand";
 import { Chip } from "../../components/ios/controls";
 import { DetentSheet } from "../../components/ios/Sheet";
+import { groupSubjects } from "../../lib/format";
 import { SUBJECTS } from "../../lib/match";
 import { haptic, openLocationSettings } from "../../lib/telegram";
 import type { LatLng } from "../../lib/types";
@@ -264,7 +265,7 @@ export default function MapScreen() {
                   km={v.km}
                   free={v.free}
                   minPrice={v.minPrice}
-                  subjects={[...new Set(v.groups.map((gi) => v.center.groups[gi].subject))]}
+                  subjects={[...new Set(v.groups.flatMap((gi) => groupSubjects(v.center.groups[gi])))]}
                   onOpen={() => push({ name: "center", centerId: v.center.id })}
                 />
               </div>

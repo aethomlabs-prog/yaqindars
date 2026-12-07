@@ -186,32 +186,32 @@ class BillingTest(unittest.TestCase):
         c2 = self.center(paidUntil=self.NOW + timedelta(days=60))
         self.assertEqual(billing_until(c2), self.NOW + timedelta(days=60))
 
-    def test_reminders_3_and_1_day(self):
-        c3 = self.center(paidUntil=self.NOW + timedelta(days=2, hours=5), createdAt=self.NOW - timedelta(days=90))
-        self.assertEqual(billing_action(c3, self.NOW), ("remind", 3))
-        c1 = self.center(paidUntil=self.NOW + timedelta(hours=20), createdAt=self.NOW - timedelta(days=90))
-        self.assertEqual(billing_action(c1, self.NOW), ("remind", 1))
-        c5 = self.center(paidUntil=self.NOW + timedelta(days=5), createdAt=self.NOW - timedelta(days=90))
-        self.assertIsNone(billing_action(c5, self.NOW))
+    def test_reminders_every_5h_for_2_days(self):
+        # 15 kun tugamagan bo'lsa — eslatma yo'q
+        c_ok = self.center(paidUntil=self.NOW + timedelta(days=1), createdAt=self.NOW - timedelta(days=90))
+        self.assertIsNone(billing_action(c_ok, self.NOW))
+        # Muddat tugadi -> darhol birinchi eslatma
+        c = self.center(paidUntil=self.NOW - timedelta(minutes=10), createdAt=self.NOW - timedelta(days=90))
+        self.assertEqual(billing_action(c, self.NOW), ("remind_due", 0))
+        # 4 soat o'tdi -> hali 5 soat bo'lmagan
+        c["paymentRemindedAt"] = self.NOW
+        self.assertIsNone(billing_action(c, self.NOW + timedelta(hours=4)))
+        # 5 soat o'tdi -> keyingi eslatma
+        self.assertEqual(billing_action(c, self.NOW + timedelta(hours=5)), ("remind_due", 5))
+        # Chek kutilayotganda — eslatma ham, yashirish ham yo'q
+        c["paymentPending"] = True
+        self.assertIsNone(billing_action(c, self.NOW + timedelta(days=3)))
 
-    def test_reminder_not_repeated(self):
-        c = self.center(paidUntil=self.NOW + timedelta(days=2, hours=5), createdAt=self.NOW - timedelta(days=90))
-        c["billingReminded"] = remind_key(c, 3)
-        self.assertIsNone(billing_action(c, self.NOW))
-        # to'lov qilinib, muddat uzaysa — yangi muddat uchun yana eslatiladi
-        c["paidUntil"] = self.NOW + timedelta(days=30 + 2, hours=5)
-        self.assertIsNone(billing_action(c, self.NOW))
-        self.assertEqual(billing_action(c, self.NOW + timedelta(days=30)), ("remind", 3))
-
-    def test_hide_after_7_days_and_unhide(self):
-        c = self.center(paidUntil=self.NOW - timedelta(days=6), createdAt=self.NOW - timedelta(days=90))
-        self.assertIsNone(billing_action(c, self.NOW))  # 6 kun — hali ko'rinadi
-        c["paidUntil"] = self.NOW - timedelta(days=8)
-        self.assertEqual(billing_action(c, self.NOW), ("hide", 8))
+    def test_hide_after_2_days_and_free_forever(self):
+        c = self.center(paidUntil=self.NOW - timedelta(hours=49), createdAt=self.NOW - timedelta(days=90))
+        self.assertEqual(billing_action(c, self.NOW), ("hide", 2))
         c["hidden"] = True
         self.assertIsNone(billing_action(c, self.NOW))
         c["paidUntil"] = self.NOW + timedelta(days=30)
         self.assertEqual(billing_action(c, self.NOW), ("unhide", 0))
+        # Umrbod bepul rejim — hech qachon to'lov so'ralmaydi
+        cf = self.center(paidUntil=self.NOW - timedelta(days=30), createdAt=self.NOW - timedelta(days=90), freeForever=True)
+        self.assertIsNone(billing_action(cf, self.NOW))
 
     def test_skips_unclaimed_and_pending(self):
         self.assertIsNone(billing_action(self.center(claimed=False, ownerTgId=None, createdAt=self.NOW - timedelta(days=90)), self.NOW))

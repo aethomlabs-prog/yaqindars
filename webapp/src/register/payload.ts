@@ -1,5 +1,6 @@
 /* Ro‘yxatdan o‘tish ma’lumoti → bot (Telegram sendData, 4096 bayt chegarasi). Bot tomonda bot/parsers.py: parse_registration. */
-import type { Day, Group, LatLng, Teacher } from "../lib/types";
+import { groupHasSeats, groupSubjects, groupTitle } from "../lib/format";
+import type { Group, Kind, LatLng, Teacher } from "../lib/types";
 
 export type Tariff = "oddiy" | "vip";
 export const TARIFFS: Record<Tariff, { title: string; perks: string[] }> = {
@@ -15,7 +16,7 @@ export const TARIFFS: Record<Tariff, { title: string; perks: string[] }> = {
 
 export interface Draft {
   tariff: Tariff | null;
-  kind: "center" | "tutor";
+  kind: Kind;
   name: string;
   phone: string;
   description: string;
@@ -68,12 +69,14 @@ export function buildPayload(d: Draft, phone: string, photoIds: string[] = []): 
     af: age(d.ageFrom),
     at: age(d.ageTo),
     am: d.amenities,
-    g: d.groups.map((g) => [g.subject, g.days.join(","), g.time, g.price, g.freeSeats]),
+    g: d.groups.map((g) =>
+      d.kind === "school"
+        ? [groupTitle(g), groupSubjects(g), g.price, groupHasSeats(g) ? 1 : 0]
+        : [g.subject, g.days.join(","), g.time, g.price, g.freeSeats]
+    ),
     tc: d.kind === "tutor" ? [] : d.teachers.map((x) => [x.name, x.subject, x.experience, x.about]),
     ...(photoIds.length ? { ph: photoIds } : {})
   });
 }
 
 export const byteSize = (s: string) => new TextEncoder().encode(s).length;
-
-export const DAY_FULL: Record<Day, string> = { Du: "Dushanba", Se: "Seshanba", Ch: "Chorshanba", Pa: "Payshanba", Ju: "Juma", Sh: "Shanba", Ya: "Yakshanba" };

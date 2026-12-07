@@ -1,10 +1,10 @@
 /* Obuna holati: bepul sinov oyi → to‘langan muddat → muddati o‘tgan.
  * To‘lov hozircha admin orqali (Telegram). Admin «To‘lov qabul qilindi» bosganda paidUntil uzayadi. */
-import { TRIAL_DAYS, tariffPrice } from "./tariffs";
+import { TRIAL_DAYS, tariffPrice, type Kind } from "./tariffs";
 
 const DAY = 86400000;
 
-export type BillingState = "pending" | "trial" | "active" | "overdue";
+export type BillingState = "pending" | "trial" | "active" | "overdue" | "free";
 
 export interface Billing {
   state: BillingState;
@@ -17,10 +17,11 @@ export interface Billing {
 }
 
 export function billingOf(
-  c: { approved: boolean; vip: boolean; kind?: "center" | "tutor"; tariff: "oddiy" | "vip" | null; createdMs: number; paidUntilMs: number | null; claimedMs?: number | null },
+  c: { approved: boolean; vip: boolean; kind?: Kind; tariff: "oddiy" | "vip" | null; createdMs: number; paidUntilMs: number | null; claimedMs?: number | null; freeForever?: boolean },
   now = Date.now()
 ): Billing {
   const tariff = c.vip || c.tariff === "vip" ? "vip" : "oddiy";
+  if (c.freeForever) return { state: "free", tariff, price: 0, until: now, days: 0 };
   const price = tariffPrice(c.kind ?? "center", tariff);
   // Admin qo‘shgan markaz: bepul oy egasi egallagan kundan boshlanadi
   const trialEnd = (c.claimedMs || c.createdMs || now) + TRIAL_DAYS * DAY;
