@@ -38,7 +38,44 @@ import { initData, tgUser } from "./telegram";
 import { WATCH_LIMIT } from "./watch";
 import { isPhotoData, PHOTO_MAX } from "./image";
 import { groupSubjects, groupTitle } from "./format";
-import type { Application, AppStatus, Center, Chat, Child, Day, Group, Message, Watch } from "./types";
+import type { Application, AppStatus, Center, Chat, Child, Day, Group, Message, Review, Watch } from "./types";
+
+const photoMem = new Map<string, { v: number; photos: string[] }>();
+const PHOTO_LS_PREFIX = "yd-ph:";
+
+function readPhotoCache(id: string, v?: number): string[] | null {
+  const m = photoMem.get(id);
+  if (m && (v === undefined || m.v === v)) return m.photos;
+  try {
+    const raw = localStorage.getItem(PHOTO_LS_PREFIX + id);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { v?: number; photos?: unknown };
+    if (v !== undefined && parsed.v !== v) return null;
+    if (!Array.isArray(parsed.photos)) return null;
+    const photos = parsed.photos.filter(isPhotoData);
+    photoMem.set(id, { v: parsed.v ?? 0, photos });
+    return photos;
+  } catch {
+    return null;
+  }
+}
+
+function writePhotoCache(id: string, v: number, photos: string[]) {
+  photoMem.set(id, { v, photos });
+  try {
+    localStorage.setItem(PHOTO_LS_PREFIX + id, JSON.stringify({ v, photos }));
+  } catch {
+    // localStorage to'lgan bo'lsa eski rasm keshlarini tozalaymiz
+    try {
+      for (const k of Object.keys(localStorage)) {
+        if (k.startsWith(PHOTO_LS_PREFIX)) localStorage.removeItem(k);
+      }
+      localStorage.setItem(PHOTO_LS_PREFIX + id, JSON.stringify({ v, photos }));
+    } catch {
+      /* xotira cheklangan — faqat RAM keshda qoladi */
+    }
+  }
+}
 
 const ms = (t: unknown): number => {
   const ts = t as Timestamp | null | undefined;
@@ -374,6 +411,7 @@ export async function createFirebaseBackend(): Promise<Backend> {
           }
           batch.update(doc(db, "centers", centerId), { photoCount: list.length, updatedAt: serverTimestamp() });
           await batch.commit();
+          writePhotoCache(centerId, Date.now(), list);
         },
         async requestQr(centerId) {
           await addDoc(collection(db, "botRequests"), { type: "qr", centerId, tgId, status: "pending", createdAt: serverTimestamp() });
@@ -569,12 +607,30 @@ export async function createFirebaseBackend(): Promise<Backend> {
       const snap = await getDocs(centersQuery(db));
       return toCenters(snap.docs);
     },
-    async loadReviews() {
-      return []; // Sharhlar — keyingi bosqich (README)
+    async loadReviews(centerId) {
+      try {
+        const snap = await getDocs(query(collection(db, "centers", centerId, "reviews"), orderBy("createdAt", "desc"), limit(20)));
+        return snap.docs.map((d): Review => {
+          const x = d.data({ serverTimestamps: "estimate" });
+          return {
+            id: d.id,
+            author: str(x.author, 60) || "Ota-ona",
+            rating: Math.max(1, Math.min(5, Number(x.rating) || 5)),
+            text: str(x.text, 300),
+            createdMs: ms(x.createdAt) || Date.now()
+          };
+        });
+      } catch {
+        return [];
+      }
     },
-    async loadPhotos(centerId) {
+    async loadPhotos(centerId, version) {
+      const cached = readPhotoCache(centerId, version);
+      if (cached) return cached;
       const snap = await getDocs(query(collection(db, "centers", centerId, "photos"), orderBy("order", "asc")));
-      return snap.docs.map((d) => d.data().data).filter(isPhotoData);
+      const photos = snap.docs.map((d) => d.data().data).filter(isPhotoData);
+      writePhotoCache(centerId, version ?? 0, photos);
+      return photos;
     },
 
     async submitApplication(input: ApplyInput) {

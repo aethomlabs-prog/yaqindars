@@ -88,13 +88,13 @@ export function CenterPage({ centerId }: { centerId: string }) {
     let alive = true;
     setPhotos(null);
     backend
-      .loadPhotos(c.id)
+      .loadPhotos(c.id, c.updatedMs)
       .then((p) => alive && setPhotos(p))
       .catch(() => alive && setPhotos([]));
     return () => {
       alive = false;
     };
-  }, [backend, c?.id, c?.photoCount]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [backend, c?.id, c?.photoCount, c?.updatedMs]); // eslint-disable-line react-hooks/exhaustive-deps
   const [reportOpen, setReportOpen] = useState(false);
 
   // Ko‘rishlar hisobi (egasining haftalik hisoboti uchun; sessiyada bir marta)
@@ -103,8 +103,7 @@ export function CenterPage({ centerId }: { centerId: string }) {
   }, [backend, c?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    // Sharhlar hozircha faqat DEMO’da (haqiqiy rejimda sharh yozish hali yo‘q)
-    if (!backend || !c || !IS_DEMO) return;
+    if (!backend || !c) return;
     let alive = true;
     backend
       .loadReviews(c.id)
@@ -538,7 +537,7 @@ export function CenterPage({ centerId }: { centerId: string }) {
         </div>
 
         {/* Sharhlar */}
-        {IS_DEMO && reviews && reviews.length > 0 && (
+        {reviews && reviews.length > 0 && (
           <>
             <div className="mb-2 mt-7 flex items-baseline justify-between px-5">
               <h2 className="text-title">Sharhlar</h2>
@@ -552,7 +551,7 @@ export function CenterPage({ centerId }: { centerId: string }) {
                     <span className="text-caption text-ink3">{fmtDate(r.createdMs)}</span>
                   </div>
                   <Stars n={r.rating} />
-                  <p className="mt-2 line-clamp-4 text-subhead">{r.text}</p>
+                  {r.text && <p className="mt-2 line-clamp-4 text-subhead">{r.text}</p>}
                 </div>
               ))}
             </div>

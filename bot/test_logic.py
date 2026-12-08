@@ -314,6 +314,16 @@ class RatingTest(unittest.TestCase):
         self.assertFalse(rating_due(self.app(status="rejected"), self.NOW))
         self.assertFalse(rating_due(self.app(trialAt=self.NOW - timedelta(days=5)), self.NOW))
 
+    def test_due_visit_day(self):
+        # Dushanba kuni 10:00 Toshkent (05:00 UTC) da Chorshanba kuniga yozildi -> Chorshanba 18:00 Toshkent (13:00 UTC) dan keyin so'raladi
+        mon_utc = datetime(2026, 11, 16, 5, 0, tzinfo=UTC)
+        app = {"status": "new", "visitDay": "Chorshanba", "createdAt": mon_utc, "tgUserId": 5}
+        wed_before = datetime(2026, 11, 18, 12, 0, tzinfo=UTC)  # 17:00 Toshkent
+        wed_after = datetime(2026, 11, 18, 13, 30, tzinfo=UTC)  # 18:30 Toshkent
+        self.assertFalse(rating_due(app, wed_before))
+        self.assertTrue(rating_due(app, wed_after))
+        self.assertIsNone(rating_error(app, 5, False))
+
     def test_only_owner_once(self):
         self.assertIsNone(rating_error(self.app(), 5, False))
         self.assertIn("ariza egasi", rating_error(self.app(), 6, False))

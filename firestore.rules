@@ -90,6 +90,12 @@ service cloud.firestore {
           && request.resource.data.data[0:23] == 'data:image/jpeg;base64,'
           && request.resource.data.order == int(n);
       }
+
+      // Ommaviy sharhlar (shaxsiy ma'lumotsiz) — faqat bot/Functions yozadi
+      match /reviews/{revId} {
+        allow read: if centerOf(id).approved == true || ownsCenter(id) || isAdmin();
+        allow write: if false;
+      }
     }
 
     // ---------------- Foydalanuvchi profili ----------------

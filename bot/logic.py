@@ -322,22 +322,55 @@ def watch_title(w: dict) -> str:
 RATE_AFTER = timedelta(hours=3)
 RATE_WINDOW = timedelta(days=3)  # juda eski darslar uchun so'ramaymiz
 RATING_MIN_COUNT = 3
+VISIT_WEEKDAYS = {
+    "dushanba": 0,
+    "seshanba": 1,
+    "chorshanba": 2,
+    "payshanba": 3,
+    "juma": 4,
+    "shanba": 5,
+    "yakshanba": 6,
+}
+
+
+def visit_due_at(app: dict) -> datetime | None:
+    """Sinov darsi tugash vaqti: trialAt+3h yoki tanlangan visitDay kuni soat 18:00 (Toshkent)."""
+    t = app.get("trialAt")
+    if isinstance(t, datetime):
+        return t + RATE_AFTER
+    vday = app.get("visitDay")
+    created = app.get("createdAt")
+    if isinstance(vday, str) and isinstance(created, datetime):
+        wd = VISIT_WEEKDAYS.get(vday.strip().lower())
+        if wd is None:
+            return None
+        c_local = created.astimezone(TASHKENT)
+        days_ahead = (wd - c_local.weekday()) % 7
+        if days_ahead == 0 and c_local.hour >= 18:
+            days_ahead = 7
+        target = c_local + timedelta(days=days_ahead)
+        return datetime(target.year, target.month, target.day, 18, 0, tzinfo=TASHKENT).astimezone(timezone.utc)
+    return None
 
 
 def rating_due(app: dict, now: datetime) -> bool:
-    t = app.get("trialAt")
-    if app.get("status") != "accepted" or app.get("ratingAsked") or app.get("rated") or not isinstance(t, datetime):
+    if app.get("ratingAsked") or app.get("rated"):
         return False
-    return t + RATE_AFTER <= now <= t + RATE_AFTER + RATE_WINDOW
+    if app.get("status") != "accepted" and not app.get("visitDay"):
+        return False
+    due = visit_due_at(app)
+    if not isinstance(due, datetime):
+        return False
+    return due <= now <= due + RATE_WINDOW
 
 
 def rating_error(app: dict | None, user_id: int, existing: bool) -> str | None:
-    """Faqat qabul qilingan ariza egasi va faqat bir marta baholay oladi."""
+    """Faqat ariza egasi va faqat bir marta baholay oladi."""
     if not app:
         return "Ariza topilmadi."
     if app.get("tgUserId") != user_id:
         return "Faqat ariza egasi baholay oladi."
-    if app.get("status") != "accepted":
+    if app.get("status") != "accepted" and not app.get("visitDay"):
         return "Faqat qabul qilingan sinov darsini baholash mumkin."
     if existing or app.get("rated"):
         return "Siz bu darsni allaqachon baholagansiz. Rahmat!"

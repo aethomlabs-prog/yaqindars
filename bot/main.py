@@ -268,6 +268,11 @@ class PayReceipt(StatesGroup):
     receipt = State()
 
 
+class SetCard(StatesGroup):
+    card = State()
+    holder = State()
+
+
 class Reply(StatesGroup):
     text = State()
 
@@ -1600,8 +1605,14 @@ def delete_user_data(tg_id: int) -> dict:
     out["chatlar"] = len(chats)
     out["navbatlar"] = _delete_query(WAITLIST.where(filter=FieldFilter("userTgId", "==", tg_id)))
     out["kuzatuvlar"] = _delete_query(WATCHES.where(filter=FieldFilter("userTgId", "==", tg_id)))
-    # Baholar: shaxsiy yozuv (izoh) o'chadi; markazning umumiy o'rtachasi anonim qoladi
-    out["baholar"] = _delete_query(RATINGS.where(filter=FieldFilter("userTgId", "==", tg_id)))
+    # Baholar: shaxsiy yozuv va ommaviy sharh o'chadi; markazning umumiy o'rtachasi anonim qoladi
+    rating_docs = list(RATINGS.where(filter=FieldFilter("userTgId", "==", tg_id)).stream())
+    for rd in rating_docs:
+        cid = (rd.to_dict() or {}).get("centerId")
+        if cid:
+            CENTERS.document(str(cid)).collection("reviews").document(rd.id).delete()
+        rd.reference.delete()
+    out["baholar"] = len(rating_docs)
     out["shikoyatlar"] = _delete_query(REPORTS.where(filter=FieldFilter("tgId", "==", tg_id)))
     BOT_USERS.document(str(tg_id)).delete()
     # Telegram bog'lanishi: claim'ni olib tashlaymiz (anonim akkaunt boshqa hech narsani ko'ra olmaydi)
@@ -1709,7 +1720,7 @@ async def admin_dashboard(message: Message):
     await message.answer(
         "📊 <b>Admin panel</b>\n\nMarkazlar, arizalar, daromad, AI va xatolar — bitta oynada. "
         "Kompyuterdagi Telegram’da keng oynada qulayroq.\n\n"
-        "<code>/claimcode markazId</code> — egasi uchun kod\n<code>/link kanal</code> — kampaniya havolasi\n/backup — zaxira nusxa",
+        "<code>/claimcode markazId</code> — egasi uchun kod\n<code>/link kanal</code> — kampaniya havolasi\n<code>/karta</code> — to‘lov kartasini sozlash\n/backup — zaxira nusxa",
         reply_markup=kb,
     )
 
@@ -3097,6 +3108,69 @@ async def job_billing(bot: Bot):
             log.info("To'lov eslatmasi (%s, %s): %s", snap.id, action, e)
 
 
+SYSTEM_PAYMENT = db.collection("system").document("payment")
+
+
+def get_payment_info() -> tuple[str, str]:
+    snap = SYSTEM_PAYMENT.get()
+    d = (snap.to_dict() or {}) if snap.exists else {}
+    card = str(d.get("card") or "").strip() or PAYMENT_CARD
+    holder = str(d.get("holder") or "").strip() or PAYMENT_HOLDER
+    return card, holder
+
+
+@router.message(Command("karta"))
+async def karta_cmd(message: Message, state: FSMContext):
+    if not is_admin(message.from_user.id):
+        return
+    await state.clear()
+    card, holder = await asyncio.to_thread(get_payment_info)
+    kb = InlineKeyboardMarkup(inline_keyboard=[[btn("✏️ Karta va ismni o‘zgartirish", "karta_edit", style="primary")]])
+    await message.answer(
+        "💳 <b>To‘lov kartasi sozlamalari</b>\n\n"
+        f"Karta: <code>{escape(card or 'kiritilmagan')}</code>\n"
+        f"Egasi: <b>{escape(holder or 'kiritilmagan')}</b>",
+        reply_markup=kb,
+    )
+
+
+@router.callback_query(F.data == "karta_edit")
+async def karta_edit_start(call: CallbackQuery, state: FSMContext):
+    if not is_admin(call.from_user.id):
+        return await call.answer("Faqat admin uchun", show_alert=True)
+    await state.set_state(SetCard.card)
+    await call.message.answer("💳 Yangi karta raqamini yozing (masalan: <code>8600 1234 5678 9012</code>):\n\nBekor qilish: /cancel")
+    await call.answer()
+
+
+@router.message(SetCard.card, TEXT)
+async def karta_edit_card(message: Message, state: FSMContext):
+    if not is_admin(message.from_user.id):
+        return
+    raw = " ".join(message.text.split())
+    digits = "".join(ch for ch in raw if ch.isdigit())
+    if not 12 <= len(digits) <= 20:
+        return await message.answer("Karta raqami 16 ta raqamdan iborat bo‘lsin. Qaytadan yozing:")
+    formatted = " ".join(digits[i:i + 4] for i in range(0, len(digits), 4)) if len(digits) == 16 else raw[:30]
+    await state.update_data(card=formatted)
+    await state.set_state(SetCard.holder)
+    await message.answer(f"Karta: <code>{escape(formatted)}</code>\n\nEndi karta egasining ism-familiyasini yozing:")
+
+
+@router.message(SetCard.holder, TEXT)
+async def karta_edit_holder(message: Message, state: FSMContext):
+    if not is_admin(message.from_user.id):
+        return
+    holder = " ".join(message.text.split())[:60]
+    if len(holder) < 3:
+        return await message.answer("Ism-familiya kamida 3 ta harf bo‘lsin:")
+    data = await state.get_data()
+    card = data["card"]
+    await asyncio.to_thread(SYSTEM_PAYMENT.set, {"card": card, "holder": holder, "updatedAt": firestore.SERVER_TIMESTAMP}, merge=True)
+    await state.clear()
+    await message.answer(f"✅ Saqlandi!\n\n💳 Karta: <code>{escape(card)}</code>\n👤 Egasi: <b>{escape(holder)}</b>")
+
+
 @router.callback_query(F.data.startswith("pay:"))
 async def pay_start(call: CallbackQuery, state: FSMContext):
     cid = call.data.split(":", 1)[1]
@@ -3105,8 +3179,9 @@ async def pay_start(call: CallbackQuery, state: FSMContext):
         return
     c = as_dict(snap)
     tariff_label, price = _pay_price_label(c)
-    card = PAYMENT_CARD or "8600 0000 0000 0000 (sozlanmagan)"
-    holder = PAYMENT_HOLDER or "Admin (bot/.env da PAYMENT_HOLDER yozing)"
+    card_val, holder_val = await asyncio.to_thread(get_payment_info)
+    card = card_val or "8600 0000 0000 0000 (sozlanmagan — /karta)"
+    holder = holder_val or "Admin (/karta orqali kiriting)"
     await state.set_state(PayReceipt.receipt)
     await state.update_data(cid=cid, price=price, tariff_label=tariff_label)
     await call.message.answer(
@@ -3320,7 +3395,7 @@ def rating_kb(app_id: str) -> InlineKeyboardMarkup:
 
 async def ask_ratings(bot: Bot):
     now = datetime.now(timezone.utc)
-    q = APPS.where(filter=FieldFilter("status", "==", "accepted"))
+    q = APPS.where(filter=FieldFilter("status", "in", ["accepted", "new"]))
     for d in await asyncio.to_thread(lambda: list(q.stream())):
         a = as_dict(d)
         if not rating_due(a, now) or not isinstance(a.get("tgUserId"), int):
@@ -3359,8 +3434,15 @@ def _rate_txn(transaction, app_ref, user_id: int, stars: int):
     c_ref = CENTERS.document(str(app.get("centerId")))
     if not c_ref.get(transaction=transaction).exists:
         return "Markaz topilmadi.", None
+    author = (str(app.get("name") or "").split() or ["Ota-ona"])[0][:40]
     transaction.set(r_ref, {"centerId": app.get("centerId"), "centerName": app.get("centerName", ""), "userTgId": user_id,
                             "stars": stars, "comment": "", "createdAt": firestore.SERVER_TIMESTAMP})
+    transaction.set(c_ref.collection("reviews").document(app_ref.id), {
+        "author": author,
+        "rating": stars,
+        "text": "",
+        "createdAt": firestore.SERVER_TIMESTAMP,
+    })
     transaction.update(c_ref, {"ratingSum": firestore.Increment(stars), "ratingCount": firestore.Increment(1)})
     transaction.update(app_ref, {"rated": True})
     return None, app
@@ -3413,11 +3495,20 @@ async def rate_comment_start(call: CallbackQuery, state: FSMContext):
 async def rate_comment_save(message: Message, state: FSMContext):
     d = await state.get_data()
     await state.clear()
-    ref = RATINGS.document(str(d.get("rate_app", "")))
+    app_id = str(d.get("rate_app", ""))
+    ref = RATINGS.document(app_id)
     snap = await asyncio.to_thread(ref.get)
     if not snap.exists or as_dict(snap).get("userTgId") != message.from_user.id:
         return await message.answer("Baho topilmadi.", reply_markup=main_menu())
-    await asyncio.to_thread(ref.update, {"comment": " ".join(message.text.split())[:300]})
+    comment = " ".join(message.text.split())[:300]
+    await asyncio.to_thread(ref.update, {"comment": comment})
+    cid = str(as_dict(snap).get("centerId") or "")
+    if cid:
+        await asyncio.to_thread(
+            CENTERS.document(cid).collection("reviews").document(app_id).set,
+            {"text": comment},
+            merge=True,
+        )
     await message.answer("✅ Izohingiz saqlandi. Rahmat!", reply_markup=main_menu())
 
 

@@ -198,8 +198,8 @@ export interface Backend {
 
   loadCenters(): Promise<Center[]>;
   loadReviews(centerId: string): Promise<Review[]>;
-  /** Markaz rasmlari (karusel uchun) */
-  loadPhotos(centerId: string): Promise<string[]>;
+  /** Markaz rasmlari (karusel uchun; version — kesh yangilash uchun) */
+  loadPhotos(centerId: string, version?: number): Promise<string[]>;
 
   submitApplication(input: ApplyInput): Promise<Application>;
   watchApplications(cb: (apps: Application[]) => void): Unsub;
