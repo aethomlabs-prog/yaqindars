@@ -354,7 +354,7 @@ export default function OwnerApp() {
 
   const sortedApps = [...apps].sort((x, y) => Number(y.status === "new") - Number(x.status === "new") || Number(y.status === "seen") - Number(x.status === "seen") || y.createdMs - x.createdMs);
   const teacherSubjects = center ? [...new Set(center.groups.flatMap(groupSubjects))] : [];
-  const activeTab = center?.kind === "tutor" && tab === "teachers" ? "groups" : tab;
+  const activeTab = tab;
 
   return (
     <div className="scroll-y no-scrollbar bg-bg" style={{ height: "var(--vh)" }}>
@@ -429,7 +429,7 @@ export default function OwnerApp() {
                   [
                     ["apps", `Arizalar${stats.fresh ? ` (${stats.fresh})` : ""}`],
                     ["groups", "Guruhlar"],
-                    ...(center.kind === "tutor" ? [] : ([["teachers", `O‘qituvchilar${center.teachers.length ? ` (${center.teachers.length})` : ""}`]] as const))
+                    ["teachers", `O‘qituvchilar${center.teachers.length ? ` (${center.teachers.length})` : ""}`]
                   ] as const
                 ).map(([k, l]) => (
                   <button
