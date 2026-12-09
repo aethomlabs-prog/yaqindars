@@ -14,6 +14,7 @@ import {
   Gift,
   Hourglass,
   ListOrdered,
+  MapPin,
   MessageCircle,
   RefreshCw,
   Search,
@@ -36,20 +37,23 @@ import {
   X,
   XCircle
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { LogoMark, SubjectIcon } from "../components/brand";
 import { Button, Chip, Segmented, VipBadge } from "../components/ios/controls";
+import { Sheet } from "../components/ios/Sheet";
 import { EmptyState, SkeletonList } from "../components/motion";
 import { OfflineBanner } from "../components/OfflineBanner";
 import type { AdminCenter, AdminCounts, AdminLog, DailyStat, SourceStat } from "../lib/backend";
 import { fmtDate, fmtListTime, fmtSum, kindLabel } from "../lib/format";
 import { billingOf } from "../lib/billing";
 import { haptic, inTelegram, openTelegramLink } from "../lib/telegram";
-import type { Application, AppStatus } from "../lib/types";
+import type { Application, AppStatus, LatLng } from "../lib/types";
 import { useApp } from "../store/app";
 import { BarChart, HBars, StatusBars, TableView, type Point } from "./charts";
 import { QuickAddSheet } from "./QuickAddSheet";
 import { BroadcastPanel } from "./BroadcastPanel";
+
+const MapPicker = lazy(() => import("../screens/map/MapPicker"));
 
 type Tab = "overview" | "analytics" | "centers" | "apps" | "broadcast" | "logs";
 const STALE_DAYS = 14;
@@ -123,6 +127,7 @@ function CenterRow({
   onVerify,
   onPause,
   onFreeForever,
+  onLocation,
   onDelete
 }: {
   c: AdminCenter;
@@ -133,6 +138,7 @@ function CenterRow({
   onVerify: () => void;
   onPause: () => void;
   onFreeForever: () => void;
+  onLocation: () => void;
   onDelete: () => void;
 }) {
   const free = c.groups.reduce((s, g) => s + g.freeSeats, 0);
@@ -234,11 +240,83 @@ function CenterRow({
             </Button>
           </>
         )}
+        <Button kind="tinted" size="md" disabled={busy} onClick={onLocation}>
+          <MapPin size={17} aria-hidden /> Joylashuv
+        </Button>
         <Button kind="gray" size="md" disabled={busy} onClick={onDelete}>
           <Trash2 size={17} className="text-red-text" aria-hidden /> O‘chirish
         </Button>
       </div>
     </div>
+  );
+}
+
+function LocationEditSheet({
+  center,
+  onClose,
+  onSaved
+}: {
+  center: AdminCenter | null;
+  onClose: () => void;
+  onSaved: (lat: number, lng: number, address: string) => void;
+}) {
+  const api = useApp((s) => s.backend?.admin);
+  const showToast = useApp((s) => s.showToast);
+  const [pos, setPos] = useState<LatLng>(() => (center ? { lat: center.lat, lng: center.lng } : { lat: 40.3567, lng: 71.2847 }));
+  const [address, setAddress] = useState(center?.address ?? "");
+  const [busy, setBusy] = useState(false);
+
+  const save = async () => {
+    if (!api || !center) return;
+    setBusy(true);
+    try {
+      await api.setLocation(center, pos.lat, pos.lng, address.trim());
+      haptic.success();
+      showToast("Joylashuv saqlandi", "ok");
+      onSaved(pos.lat, pos.lng, address.trim());
+    } catch (e) {
+      console.error(e);
+      showToast("Saqlanmadi (ruxsat yoki internet)", "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Sheet
+      open={!!center}
+      onClose={onClose}
+      tall
+      title={center ? `Joylashuv · ${clean(center.name)}` : "Joylashuv"}
+      footer={
+        <Button className="w-full" loading={busy} onClick={save}>
+          Joylashuvni saqlash
+        </Button>
+      }
+    >
+      <div className="space-y-4 px-4 pb-4">
+        <p className="text-footnote text-ink2">Xaritani surib, pinni aniq bino ustiga qo‘ying. «Sputnik» tugmasi bino joyini ko‘rishga yordam beradi.</p>
+        <div className="h-[320px]">
+          {center && (
+            <Suspense fallback={<div className="h-full rounded-card bg-card2" />}>
+              <MapPicker initial={{ lat: center.lat, lng: center.lng }} onChange={setPos} />
+            </Suspense>
+          )}
+        </div>
+        <label className="block">
+          <span className="mb-1.5 block text-footnote font-semibold text-ink2">Manzil (ixtiyoriy)</span>
+          <input
+            className="h-11 w-full rounded-[12px] bg-card2 px-3 text-body outline-none focus:ring-2 focus:ring-tint/40"
+            value={address}
+            onChange={(e) => setAddress(e.target.value.slice(0, 200))}
+            placeholder="Ko‘cha, uy, mo‘ljal"
+          />
+        </label>
+        <p className="tnum text-caption text-ink3">
+          Koordinata: {pos.lat.toFixed(6)}, {pos.lng.toFixed(6)}
+        </p>
+      </div>
+    </Sheet>
   );
 }
 
@@ -262,6 +340,7 @@ export default function AdminApp() {
   const [cq, setCq] = useState("");
   const [cf, setCf] = useState<"all" | "pending" | "approved" | "vip" | "overdue" | "ownerless" | "paused" | "freeForever">("all");
   const [quickOpen, setQuickOpen] = useState(false);
+  const [locTarget, setLocTarget] = useState<AdminCenter | null>(null);
   const [aq, setAq] = useState("");
   const [af, setAf] = useState<AppStatus | "all">("all");
 
@@ -666,7 +745,7 @@ export default function AdminApp() {
                 <Card title={`Tasdiqlash navbati · ${stats.pending.length}`}>
                   <div className="space-y-2.5">
                     {stats.pending.map((c) => (
-                      <CenterRow key={c.id} c={c} appsCount={appsByCenter.get(c.id) ?? 0} busy={busyId === c.id} onSet={(st, vip) => setCenter(c, st, vip)} onPaid={() => markPaid(c)} onVerify={() => verify(c)} onPause={() => pause(c)} onFreeForever={() => toggleFreeForever(c)} onDelete={() => remove(c)} />
+                      <CenterRow key={c.id} c={c} appsCount={appsByCenter.get(c.id) ?? 0} busy={busyId === c.id} onSet={(st, vip) => setCenter(c, st, vip)} onPaid={() => markPaid(c)} onVerify={() => verify(c)} onPause={() => pause(c)} onFreeForever={() => toggleFreeForever(c)} onLocation={() => setLocTarget(c)} onDelete={() => remove(c)} />
                     ))}
                   </div>
                 </Card>
@@ -818,7 +897,7 @@ export default function AdminApp() {
               </div>
               <div className="space-y-2.5">
                 {filteredCenters.length ? (
-                  filteredCenters.map((c) => <CenterRow key={c.id} c={c} appsCount={appsByCenter.get(c.id) ?? 0} busy={busyId === c.id} onSet={(st, vip) => setCenter(c, st, vip)} onPaid={() => markPaid(c)} onVerify={() => verify(c)} onPause={() => pause(c)} onFreeForever={() => toggleFreeForever(c)} onDelete={() => remove(c)} />)
+                  filteredCenters.map((c) => <CenterRow key={c.id} c={c} appsCount={appsByCenter.get(c.id) ?? 0} busy={busyId === c.id} onSet={(st, vip) => setCenter(c, st, vip)} onPaid={() => markPaid(c)} onVerify={() => verify(c)} onPause={() => pause(c)} onFreeForever={() => toggleFreeForever(c)} onLocation={() => setLocTarget(c)} onDelete={() => remove(c)} />)
                 ) : (
                   <EmptyState kind="search" text="Bu filtr bo‘yicha markaz yo‘q" />
                 )}
@@ -927,6 +1006,17 @@ export default function AdminApp() {
           )}
         </main>
       </div>
+      <LocationEditSheet
+        key={locTarget?.id ?? "loc"}
+        center={locTarget}
+        onClose={() => setLocTarget(null)}
+        onSaved={(lat, lng, address) => {
+          if (locTarget) {
+            setCenters((cs) => cs!.map((x) => (x.id === locTarget.id ? { ...x, lat, lng, address } : x)));
+          }
+          setLocTarget(null);
+        }}
+      />
       <QuickAddSheet
         open={quickOpen}
         onClose={() => setQuickOpen(false)}

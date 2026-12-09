@@ -1,19 +1,17 @@
 /* Markaz / repetitorni ro‘yxatdan o‘tkazish (bot: /markaz → «Markazni qo‘shish»).
  * Qadamlar: Tarif → Ma’lumot → Joylashuv → Rasmlar (ixtiyoriy) → Guruhlar → O‘qituvchilar → Tekshirish.
  * Ma’lumot Telegram.WebApp.sendData orqali botga ketadi, bot tekshirib Firestore’ga yozadi. */
-import { Check, CheckCircle2, ChevronLeft, Clock, GraduationCap, ImagePlus, Images, MapPin, Minus, Pencil, Plus, Trash2, Users } from "lucide-react";
+import { Check, CheckCircle2, ChevronLeft, Clock, GraduationCap, ImagePlus, Images, MapPin, Pencil, Plus, Trash2, Users } from "lucide-react";
 import { Skeleton } from "../components/motion";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { compressImage, PHOTO_MAX } from "../lib/image";
 import { LogoMark, SubjectIcon } from "../components/brand";
 import { GroupSheet } from "../components/GroupSheet";
+import { TeacherSheet } from "../components/TeacherSheet";
 import { Avatar, Button, Chip, Segmented } from "../components/ios/controls";
-import { Sheet } from "../components/ios/Sheet";
 import { fmtGroupPrice, fmtSum, fmtTimeRange, groupHasSeats, groupSubjects, groupTitle, kindLabel, maskPhone, normalizePhone } from "../lib/format";
 import { RISHTON } from "../lib/geo";
-import { SUBJECTS } from "../lib/match";
 import { haptic, inTelegram, tg, tgUser, useBackHandler, useMainButton } from "../lib/telegram";
-import type { Teacher } from "../lib/types";
 import { useApp } from "../store/app";
 import { FIREBASE_CONFIG, PRICES, TRIAL_DAYS, tariffPrice } from "../../config";
 import { buildPayload, byteSize, EMPTY_DRAFT, MAX_BYTES, TARIFFS, type Draft, type Tariff } from "./payload";
@@ -46,86 +44,6 @@ function Label({ children, hint }: { children: ReactNode; hint?: string }) {
 
 function Err({ show, children }: { show: boolean; children: ReactNode }) {
   return show ? <p className="mt-1 px-1 text-footnote text-red-text">{children}</p> : null;
-}
-
-function Stepper({ value, onChange, min, max, suffix }: { value: number; onChange: (n: number) => void; min: number; max: number; suffix?: string }) {
-  const b = "focus-ring pressable flex h-11 w-11 items-center justify-center rounded-full bg-fill text-tint disabled:opacity-30";
-  return (
-    <div className="flex items-center gap-3">
-      <button type="button" aria-label="Kamaytirish" className={b} disabled={value <= min} onClick={() => (haptic.selection(), onChange(value - 1))}>
-        <Minus size={20} />
-      </button>
-      <span className="tnum min-w-[64px] text-center text-title">
-        {value}
-        {suffix && <span className="ml-1 text-subhead font-normal text-ink2">{suffix}</span>}
-      </span>
-      <button type="button" aria-label="Ko‘paytirish" className={b} disabled={value >= max} onClick={() => (haptic.selection(), onChange(value + 1))}>
-        <Plus size={20} />
-      </button>
-    </div>
-  );
-}
-
-/* ---------- O‘qituvchi muharriri ---------- */
-function TeacherSheet({ open, initial, subjects, onSave, onClose }: { open: boolean; initial: Teacher | null; subjects: string[]; onSave: (t: Teacher) => void; onClose: () => void }) {
-  const [t, setT] = useState<Teacher>(initial ?? { name: "", subject: subjects[0] ?? "", experience: 3, about: "" });
-  const [tried, setTried] = useState(false);
-  const valid = t.name.trim().length >= 3 && t.subject.trim().length >= 2;
-  const save = () => {
-    setTried(true);
-    if (!valid) return haptic.error();
-    haptic.success();
-    onSave({ ...t, name: t.name.trim(), subject: t.subject.trim(), about: t.about.trim() });
-  };
-  const options = [...new Set([...subjects, ...SUBJECTS.filter((s) => s !== "Boshqa")])];
-  return (
-    <Sheet
-      open={open}
-      onClose={onClose}
-      tall
-      title={initial ? "O‘qituvchini tahrirlash" : "Yangi o‘qituvchi"}
-      left={
-        <button onClick={onClose} className="h-11 px-1 text-body text-tint">
-          Bekor
-        </button>
-      }
-      footer={
-        <Button className="w-full" onClick={save}>
-          Saqlash
-        </Button>
-      }
-    >
-      <div className="space-y-6 px-4 pb-4">
-        <div className="flex justify-center">
-          <Avatar name={t.name || "?"} size={72} />
-        </div>
-        <div>
-          <Label>Ism va familiya</Label>
-          <input className={`${input} !bg-card2 !shadow-none`} value={t.name} onChange={(e) => setT({ ...t, name: e.target.value.slice(0, 60) })} placeholder="Masalan, Nilufar Rahimova" autoFocus={!initial} />
-          <Err show={tried && t.name.trim().length < 3}>Ismni kiriting</Err>
-        </div>
-        <div>
-          <Label>Fani</Label>
-          <div className="flex flex-wrap gap-2">
-            {options.map((s) => (
-              <Chip key={s} active={t.subject === s} onClick={() => setT({ ...t, subject: s })}>
-                {s}
-              </Chip>
-            ))}
-          </div>
-          <Err show={tried && t.subject.trim().length < 2}>Fanni tanlang</Err>
-        </div>
-        <div className="flex items-center justify-between rounded-card bg-card2 p-4">
-          <div className="text-body font-medium">Tajribasi</div>
-          <Stepper value={t.experience ?? 0} min={0} max={50} suffix="yil" onChange={(n) => setT({ ...t, experience: n })} />
-        </div>
-        <div>
-          <Label hint="ixtiyoriy">Qisqacha</Label>
-          <input className={`${input} !bg-card2 !shadow-none`} value={t.about} onChange={(e) => setT({ ...t, about: e.target.value.slice(0, 80) })} placeholder="Masalan: IELTS 8.0, CELTA sertifikati" />
-        </div>
-      </div>
-    </Sheet>
-  );
 }
 
 /** Ro‘yxatdan o‘tish rejimidan asosiy web app’ga (xarita, markazlar) */
@@ -392,9 +310,8 @@ export default function RegisterApp() {
       </header>
 
       <div id="reg-scroll" className="scroll-y no-scrollbar relative min-h-0 flex-1">
-        {/* qadam almashganda yengil siljib kiradi (yo'nalishga qarab) */}
-        <div key={step} className="px-4 pb-6 pt-3" style={{ animation: `${dir > 0 ? "app-step-next" : "app-step-prev"} .25s var(--yd-ease) both` }}
-          >
+        {/* qadam almashganda yengil siljib kiradi (location qadamida Leaflet siljimasin) */}
+        <div key={step} className="px-4 pb-6 pt-3" style={step === "location" ? undefined : { animation: `${dir > 0 ? "app-step-next" : "app-step-prev"} .25s var(--yd-ease) both` }}>
             {step === "tariff" && (
               <div className="space-y-4">
                 <p className="px-1 text-subhead text-ink2">Birinchi {TRIAL_DAYS} kun — bepul. To‘lov shundan keyin boshlanadi. Repetitor — {fmtSum(PRICES.tutor)}, o‘quv markazi va xususiy maktab — {fmtSum(PRICES.center)} oyiga.</p>

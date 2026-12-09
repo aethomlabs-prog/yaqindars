@@ -7,15 +7,15 @@ import { billingOf } from "../lib/billing";
 import { useEffect, useMemo, useState } from "react";
 import { LogoMark, SubjectIcon } from "../components/brand";
 import { GroupSheet } from "../components/GroupSheet";
-import { Button, VipBadge } from "../components/ios/controls";
-import { Chip } from "../components/ios/controls";
+import { TeacherSheet } from "../components/TeacherSheet";
+import { Avatar, Button, Chip, VipBadge } from "../components/ios/controls";
 import { listItem } from "../components/ios/motion";
 import { Sheet } from "../components/ios/Sheet";
 import { OfflineBanner } from "../components/OfflineBanner";
 import type { OwnerCenter } from "../lib/backend";
 import { fmtDate, fmtDayLabel, fmtGroupPrice, fmtListTime, fmtSum, fmtTime, fmtTimeRange, groupHasSeats, groupSubjects, groupTitle, nextLessonMs } from "../lib/format";
 import { haptic, inTelegram, openTelegramLink, tg, tgUser } from "../lib/telegram";
-import type { Application, AppStatus, Group } from "../lib/types";
+import type { Application, AppStatus, Group, Teacher } from "../lib/types";
 import { useApp } from "../store/app";
 import { ProfileEditSheet } from "./ProfileEditSheet";
 import { SummaryCard } from "./SummaryCard";
@@ -35,12 +35,12 @@ function goMainApp() {
 
 function Stat({ icon, value, label, tone }: { icon: React.ReactNode; value: number | string; label: string; tone: string }) {
   return (
-    <div className="flex-1 rounded-card bg-card p-3.5 shadow-card">
+    <div className="min-w-0 rounded-card bg-card p-3 shadow-card">
       <div className="flex h-8 w-8 items-center justify-center rounded-full" style={{ background: `${tone}1A`, color: tone }} aria-hidden>
         {icon}
       </div>
-      <div className="tnum mt-2 text-title">{value}</div>
-      <div className="text-footnote text-ink2">{label}</div>
+      <div className="tnum mt-2 truncate text-title">{value}</div>
+      <div className="truncate text-caption text-ink2">{label}</div>
     </div>
   );
 }
@@ -217,9 +217,10 @@ export default function OwnerApp() {
   const [centers, setCenters] = useState<OwnerCenter[] | null>(null);
   const [active, setActive] = useState<string | null>(null);
   const [apps, setApps] = useState<Application[]>([]);
-  const [tab, setTab] = useState<"apps" | "groups">("apps");
+  const [tab, setTab] = useState<"apps" | "groups" | "teachers">("apps");
   const [priceIdx, setPriceIdx] = useState<number | null>(null);
   const [groupEdit, setGroupEdit] = useState<{ open: boolean; idx: number | null; key: number }>({ open: false, idx: null, key: 0 });
+  const [teacherEdit, setTeacherEdit] = useState<{ open: boolean; idx: number | null; key: number }>({ open: false, idx: null, key: 0 });
   const [editKey, setEditKey] = useState(0); // >0 — tahrirlash oynasi ochiq (har ochilishda yangi holat)
 
   const owner = backend?.owner;
@@ -286,6 +287,33 @@ export default function OwnerApp() {
     }
   };
 
+  const saveTeacher = async (t: Teacher) => {
+    if (!center || !owner) return;
+    const teachers = teacherEdit.idx !== null
+      ? center.teachers.map((x, j) => (j === teacherEdit.idx ? t : x))
+      : [...center.teachers, t].slice(0, 12);
+    setTeacherEdit((x) => ({ ...x, open: false }));
+    setCenters((cs) => cs!.map((c) => (c.id === center.id ? { ...c, teachers } : c)));
+    try {
+      await owner.saveTeachers(center.id, teachers);
+      showToast("O‘qituvchi saqlandi", "ok");
+    } catch {
+      showToast("Saqlanmadi. Internetni tekshiring.", "error");
+    }
+  };
+
+  const deleteTeacher = async (ti: number) => {
+    if (!center || !owner) return;
+    const teachers = center.teachers.filter((_, j) => j !== ti);
+    setCenters((cs) => cs!.map((c) => (c.id === center.id ? { ...c, teachers } : c)));
+    try {
+      await owner.saveTeachers(center.id, teachers);
+      showToast("O‘qituvchi o‘chirildi", "ok");
+    } catch {
+      showToast("O‘chirilmadi. Internetni tekshiring.", "error");
+    }
+  };
+
   const setSeats = async (gi: number, delta: number) => {
     if (!center || !owner) return;
     haptic.selection();
@@ -325,10 +353,13 @@ export default function OwnerApp() {
   };
 
   const sortedApps = [...apps].sort((x, y) => Number(y.status === "new") - Number(x.status === "new") || Number(y.status === "seen") - Number(x.status === "seen") || y.createdMs - x.createdMs);
+  const teacherSubjects = center ? [...new Set(center.groups.flatMap(groupSubjects))] : [];
+  const activeTab = center?.kind === "tutor" && tab === "teachers" ? "groups" : tab;
 
   return (
     <div className="scroll-y no-scrollbar bg-bg" style={{ height: "var(--vh)" }}>
-      <header className="px-5 pb-2" style={{ paddingTop: "calc(14px + var(--safe-top))" }}>
+      <div className="mx-auto max-w-[680px]">
+      <header className="px-4 pb-2" style={{ paddingTop: "calc(14px + var(--safe-top))" }}>
         <div className="flex items-center gap-2 text-subhead text-ink2">
           <LogoMark size={22} /> Ta’lim beruvchi kabineti
         </div>
@@ -382,7 +413,7 @@ export default function OwnerApp() {
 
               <AccountCard c={center} />
 
-              <div className="mx-4 mt-3 flex gap-2.5">
+              <div className="mx-4 mt-3 grid grid-cols-3 gap-2">
                 <Stat icon={<ClipboardList size={17} />} value={stats.fresh} label="Yangi ariza" tone="#1E6FD9" />
                 <Stat icon={<Check size={17} />} value={stats.accepted} label="Qabul qilingan" tone="#13804F" />
                 <Stat
@@ -397,27 +428,62 @@ export default function OwnerApp() {
                 {(
                   [
                     ["apps", `Arizalar${stats.fresh ? ` (${stats.fresh})` : ""}`],
-                    ["groups", "Guruhlar"]
+                    ["groups", "Guruhlar"],
+                    ...(center.kind === "tutor" ? [] : ([["teachers", `O‘qituvchilar${center.teachers.length ? ` (${center.teachers.length})` : ""}`]] as const))
                   ] as const
                 ).map(([k, l]) => (
                   <button
                     key={k}
                     role="tab"
-                    aria-selected={tab === k}
+                    aria-selected={activeTab === k}
                     onClick={() => (haptic.selection(), setTab(k))}
-                    className={`focus-ring h-9 flex-1 rounded-[8px] text-[14px] font-semibold transition-colors ${tab === k ? "bg-card text-ink shadow-card" : "text-ink2"}`}
+                    className={`focus-ring h-9 min-w-0 flex-1 truncate rounded-[8px] px-1.5 text-[13px] font-semibold transition-colors ${activeTab === k ? "bg-card text-ink shadow-card" : "text-ink2"}`}
                   >
                     {l}
                   </button>
                 ))}
               </div>
 
-              {tab === "apps" ? (
+              {activeTab === "apps" ? (
                 <div className="mx-4 mt-3 space-y-2.5">
                   {sortedApps.length ? (
                     sortedApps.map((a, i) => <AppCard key={a.id} a={a} i={i} onStatus={(s) => setStatus(a, s)} />)
                   ) : (
                     <EmptyState kind="applications" text="Hozircha ariza yo‘q. Ota-onalar «Bepul sinov darsi» tugmasini bosganda shu yerda va botda chiqadi." />
+                  )}
+                </div>
+              ) : activeTab === "teachers" ? (
+                <div className="mx-4 mt-3 space-y-2.5">
+                  {center.teachers.length ? (
+                    center.teachers.map((t, ti) => (
+                      <div key={ti} className="flex items-center gap-3 rounded-card bg-card p-3.5 shadow-card">
+                        <Avatar name={t.name} size={46} />
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-headline">{t.name}</div>
+                          <div className="truncate text-footnote text-ink2">
+                            {t.subject}
+                            {t.experience ? ` · ${t.experience} yil` : ""}
+                            {t.about ? ` · ${t.about}` : ""}
+                          </div>
+                        </div>
+                        <button aria-label="Tahrirlash" onClick={() => setTeacherEdit((x) => ({ open: true, idx: ti, key: x.key + 1 }))} className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-tint active:bg-fill">
+                          <Pencil size={17} />
+                        </button>
+                        <button aria-label="O‘chirish" onClick={() => deleteTeacher(ti)} className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-red-text active:bg-fill">
+                          <Trash2 size={17} />
+                        </button>
+                      </div>
+                    ))
+                  ) : (
+                    <EmptyState kind="applications" title="O‘qituvchilar hali yo‘q" text="Ustozlar haqidagi ma’lumot ota-onalar ishonchini oshiradi." />
+                  )}
+                  {center.teachers.length < 12 && (
+                    <button
+                      onClick={() => setTeacherEdit((x) => ({ open: true, idx: null, key: x.key + 1 }))}
+                      className="focus-ring pressable flex w-full items-center justify-center gap-2 rounded-card border-2 border-dashed border-tint/40 py-4 text-headline text-tint"
+                    >
+                      <Plus size={20} /> O‘qituvchi qo‘shish
+                    </button>
                   )}
                 </div>
               ) : (
@@ -428,25 +494,29 @@ export default function OwnerApp() {
                     const hasFree = groupHasSeats(g);
                     return (
                       <div key={gi} className="rounded-card bg-card p-4 shadow-card">
-                        <div className="flex items-center gap-3">
+                        <div className="flex items-start gap-3">
                           <SubjectIcon name={subs[0] ?? g.subject} size={42} />
                           <div className="min-w-0 flex-1">
                             <div className="truncate text-headline">{groupTitle(g)}</div>
-                            <div className="tnum truncate text-footnote text-ink2">
+                            <div className="tnum mt-0.5 line-clamp-2 text-footnote text-ink2">
                               {isSchoolGroup ? subs.join(", ") : `${g.days.join(", ")} · ${fmtTimeRange(g.time)}`}
                             </div>
                           </div>
+                        </div>
+                        <div className="mt-2.5 flex items-center justify-between gap-2">
                           <button onClick={() => setPriceIdx(gi)} className="tnum rounded-full bg-tint/10 px-3 py-1.5 text-footnote font-semibold text-tint">
                             {fmtGroupPrice(g.price)}
                           </button>
-                          <button aria-label="Tahrirlash" onClick={() => setGroupEdit((x) => ({ open: true, idx: gi, key: x.key + 1 }))} className="flex h-9 w-9 items-center justify-center rounded-full text-tint active:bg-fill">
-                            <Pencil size={17} />
-                          </button>
-                          {center.groups.length > 1 && (
-                            <button aria-label="O‘chirish" onClick={() => deleteGroup(gi)} className="flex h-9 w-9 items-center justify-center rounded-full text-red-text active:bg-fill">
-                              <Trash2 size={17} />
+                          <div className="flex items-center gap-1">
+                            <button aria-label="Tahrirlash" onClick={() => setGroupEdit((x) => ({ open: true, idx: gi, key: x.key + 1 }))} className="flex h-9 w-9 items-center justify-center rounded-full text-tint active:bg-fill">
+                              <Pencil size={17} />
                             </button>
-                          )}
+                            {center.groups.length > 1 && (
+                              <button aria-label="O‘chirish" onClick={() => deleteGroup(gi)} className="flex h-9 w-9 items-center justify-center rounded-full text-red-text active:bg-fill">
+                                <Trash2 size={17} />
+                              </button>
+                            )}
+                          </div>
                         </div>
                         {isSchoolGroup ? (
                           <div className="mt-3 flex items-center justify-between rounded-[14px] bg-card2 px-3 py-2">
@@ -520,7 +590,18 @@ export default function OwnerApp() {
           onClose={() => setGroupEdit((x) => ({ ...x, open: false }))}
         />
       )}
+      {center && (
+        <TeacherSheet
+          key={`ot${teacherEdit.key}`}
+          open={teacherEdit.open}
+          subjects={teacherSubjects}
+          initial={teacherEdit.idx !== null ? center.teachers[teacherEdit.idx] : null}
+          onSave={saveTeacher}
+          onClose={() => setTeacherEdit((x) => ({ ...x, open: false }))}
+        />
+      )}
       {center && editKey > 0 && <ProfileEditSheet key={`${center.id}-${editKey}`} center={center} open onClose={() => setEditKey(0)} />}
+      </div>
       <OfflineBanner />
     </div>
   );

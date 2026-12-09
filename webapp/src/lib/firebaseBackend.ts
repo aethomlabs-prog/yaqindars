@@ -371,6 +371,17 @@ export async function createFirebaseBackend(): Promise<Backend> {
             updatedAt: serverTimestamp()
           });
         },
+        async saveTeachers(centerId, teachers) {
+          await updateDoc(doc(db, "centers", centerId), {
+            teachers: teachers.slice(0, 12).map((t) => ({
+              name: t.name.slice(0, 60),
+              subject: t.subject.slice(0, 40),
+              experience: t.experience,
+              about: t.about.slice(0, 120)
+            })),
+            updatedAt: serverTimestamp()
+          });
+        },
         watchCenterApplications(centerId, cb) {
           return onSnapshot(
             query(collection(db, "applications"), where("centerId", "==", centerId)),
@@ -517,6 +528,14 @@ export async function createFirebaseBackend(): Promise<Backend> {
           await updateDoc(doc(db, "centers", c.id), {
             freeForever: on,
             ...(on && c.hidden ? { hidden: false } : {}),
+            updatedAt: serverTimestamp()
+          });
+        },
+        async setLocation(c, lat, lng, address) {
+          await updateDoc(doc(db, "centers", c.id), {
+            lat,
+            lng,
+            ...(address !== undefined ? { address: address.slice(0, 200) } : {}),
             updatedAt: serverTimestamp()
           });
         },

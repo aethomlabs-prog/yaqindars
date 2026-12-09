@@ -239,6 +239,10 @@ export function createDemoBackend(): Backend {
       const x = adminCenters.find((y) => y.id === c.id);
       if (x) Object.assign(x, { freeForever: on, ...(on ? { hidden: false } : {}) });
     },
+    async setLocation(c, lat, lng, address) {
+      const x = adminCenters.find((y) => y.id === c.id);
+      if (x) Object.assign(x, { lat, lng, ...(address !== undefined ? { address } : {}) });
+    },
     async deleteCenter(c) {
       const i = adminCenters.findIndex((y) => y.id === c.id);
       if (i >= 0) adminCenters.splice(i, 1);
@@ -297,6 +301,11 @@ export function createDemoBackend(): Backend {
       async saveGroups(centerId, groups) {
         const c = mine.find((x) => x.id === centerId);
         if (c) c.groups = groups.map((g) => ({ ...g }));
+        ownerEmit();
+      },
+      async saveTeachers(centerId, teachers) {
+        const c = mine.find((x) => x.id === centerId);
+        if (c) c.teachers = teachers.map((t) => ({ ...t }));
         ownerEmit();
       },
       watchCenterApplications: (centerId, cb) => ownerSub(() => cb(ownerApps.filter((a) => a.centerId === centerId).map((a) => ({ ...a })))),

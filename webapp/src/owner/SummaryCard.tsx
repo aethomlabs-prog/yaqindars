@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { Button } from "../components/ios/controls";
 import type { OwnerCenter } from "../lib/backend";
 import { billingOf } from "../lib/billing";
-import { fmtDate } from "../lib/format";
+import { fmtDate, kindLabel } from "../lib/format";
 import { haptic, inTelegram, openTelegramLink } from "../lib/telegram";
 import type { Application } from "../lib/types";
 import { useApp, useBotUsername } from "../store/app";
@@ -23,7 +23,7 @@ export function SummaryCard({ c, apps }: { c: OwnerCenter; apps: Application[] }
     let alive = true;
     setPoster(null);
     import("./poster")
-      .then(({ drawPoster }) => drawPoster({ title: name, subtitle: tutor ? "Repetitor · bepul sinov darsi" : "O‘quv markazi · bepul sinov darsi", link, bot }))
+      .then(({ drawPoster }) => drawPoster({ title: name, subtitle: `${kindLabel(c.kind)} · bepul sinov darsi`, link, bot }))
       .then((url) => alive && setPoster(url))
       .catch((e) => console.warn("poster:", e));
     return () => {
@@ -36,7 +36,17 @@ export function SummaryCard({ c, apps }: { c: OwnerCenter; apps: Application[] }
   const fresh = apps.filter((a) => a.status === "new").length;
   const seats = c.groups.reduce((s, g) => s + g.freeSeats, 0);
   const rate = apps.length ? Math.round((accepted / apps.length) * 100) : null;
-  const status = c.hidden ? "xaritadan yashirilgan" : !c.approved ? "admin tekshiruvida" : b.state === "trial" ? `bepul davr, ${b.days} kun qoldi` : b.state === "active" ? `${fmtDate(b.until)} gacha faol` : "to‘lov muddati o‘tgan";
+  const status = c.hidden
+    ? "xaritadan yashirilgan"
+    : !c.approved
+      ? "admin tekshiruvida"
+      : b.state === "free"
+        ? "umrbod bepul"
+        : b.state === "trial"
+          ? `bepul davr, ${b.days} kun qoldi`
+          : b.state === "active"
+            ? `${fmtDate(b.until)} gacha faol`
+            : "to‘lov muddati o‘tgan";
 
   const download = () => {
     if (!poster) return;

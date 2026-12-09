@@ -1,5 +1,5 @@
 /* Ma’lumot qatlami interfeysi. DEMO — lokal; Firebase — Firestore (+ Functions bo‘lsa auth). */
-import type { Application, AppStatus, Center, Chat, Child, Address, Group, Message, Review, Watch } from "./types";
+import type { Application, AppStatus, Center, Chat, Child, Address, Group, Message, Review, Teacher, Watch } from "./types";
 
 export interface ApplyInput {
   center: Center;
@@ -146,6 +146,8 @@ export interface AdminApi {
   setPaused(c: AdminCenter, on: boolean): Promise<void>;
   /** Umrbod bepul rejim: to‘lov so‘ralmaydi va yashirilmaydi */
   setFreeForever(c: AdminCenter, on: boolean): Promise<void>;
+  /** Markaz joylashuvini xaritadan o‘zgartirish */
+  setLocation(c: AdminCenter, lat: number, lng: number, address?: string): Promise<void>;
   /** Markazni butunlay o‘chirish (rasmlar, arizalar, chatlar bilan) — bot bajaradi */
   deleteCenter(c: AdminCenter): Promise<void>;
   /** «✓ Tasdiqlangan» belgisini qo‘yish / olish */
@@ -157,6 +159,7 @@ export interface AdminApi {
 export interface OwnerApi {
   watchMyCenters(cb: (c: OwnerCenter[]) => void): Unsub;
   saveGroups(centerId: string, groups: Group[]): Promise<void>;
+  saveTeachers(centerId: string, teachers: Teacher[]): Promise<void>;
   watchCenterApplications(centerId: string, cb: (a: Application[]) => void): Unsub;
   setApplicationStatus(app: Application, status: AppStatus, trialMs: number | null): Promise<void>;
   /** Profilni o‘zgartirish (nomi, telefon, manzil, tavsif, sharoitlar, yosh, xaritadagi joy) */
