@@ -62,27 +62,48 @@ export interface Fix {
 /** Telegram LocationManager bormi (Bot API 8.0+). Ruxsatni Telegram bot uchun eslab qoladi. */
 export const hasTgLocation = () => !!(can("8.0") && tg?.LocationManager);
 
-/** Telegram’ning o‘z joylashuv API’si. Mavjud bo‘lmasa yoki rad etilsa — null.
+export interface TgLocationResult {
+  fix: Fix | null;
+  /** Qurilma/mijozda Telegram LocationManager ishlamayapti (masalan, Desktop yoki GPS o‘chiq) */
+  unavailable?: boolean;
+  /** Foydalanuvchi Telegram ichida ruxsatni rad etgan */
+  denied?: boolean;
+}
+
+/** Telegram’ning o‘z joylashuv API’si (batafsil holat bilan).
  *  onlyIfGranted — ruxsat hali berilmagan bo‘lsa so‘ramaydi (fonda kuzatish uchun). */
-export function tgLocation(onlyIfGranted = false): Promise<Fix | null> {
+export function tgLocationDetail(onlyIfGranted = false): Promise<TgLocationResult> {
   const lm = can("8.0") ? tg.LocationManager : null;
-  if (!lm) return Promise.resolve(null);
+  if (!lm) return Promise.resolve({ fix: null, unavailable: true });
   return new Promise((resolve) => {
     const get = () => {
-      if (!lm.isLocationAvailable) return resolve(null);
-      if (onlyIfGranted && !lm.isAccessGranted) return resolve(null);
-      if (lm.isAccessRequested && !lm.isAccessGranted) return resolve(null); // rad etgan — qayta so‘ramaymiz
-      lm.getLocation((d: { latitude: number; longitude: number; horizontal_accuracy?: number } | null) =>
-        resolve(d ? { lat: d.latitude, lng: d.longitude, acc: d.horizontal_accuracy ?? null } : null)
-      );
+      if (!lm.isLocationAvailable) return resolve({ fix: null, unavailable: true });
+      if (onlyIfGranted && !lm.isAccessGranted) return resolve({ fix: null, denied: !!lm.isAccessRequested });
+      if (lm.isAccessRequested && !lm.isAccessGranted) return resolve({ fix: null, denied: true }); // rad etgan — qayta so‘ramaymiz
+      lm.getLocation((d: { latitude: number; longitude: number; horizontal_accuracy?: number } | null) => {
+        if (d) return resolve({ fix: { lat: d.latitude, lng: d.longitude, acc: d.horizontal_accuracy ?? null } });
+        if (!lm.isLocationAvailable) return resolve({ fix: null, unavailable: true });
+        resolve({ fix: null, denied: true });
+      });
     };
     try {
       if (lm.isInited) get();
       else lm.init(get);
     } catch {
-      resolve(null);
+      resolve({ fix: null, unavailable: true });
     }
   });
+}
+
+/** Telegram’ning o‘z joylashuv API’si. Mavjud bo‘lmasa yoki rad etilsa — null. */
+export async function tgLocation(onlyIfGranted = false): Promise<Fix | null> {
+  return (await tgLocationDetail(onlyIfGranted)).fix;
+}
+
+/** Telegram LocationManager ruxsati allaqachon berilganmi (so‘ramasdan tekshirish). */
+export async function isTgLocationGranted(): Promise<boolean> {
+  const r = await tgLocationDetail(true);
+  return !!r.fix;
 }
 
 /** Joylashuvga ruxsat rad etilgan bo‘lsa — Telegram sozlamalarini ochish */

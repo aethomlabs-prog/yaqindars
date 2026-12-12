@@ -291,7 +291,7 @@ export const useApp = create<AppState>((set, get) => ({
       return p;
     } catch {
       set({ locating: false, locStatus: get().userPos ? "ok" : "denied" });
-      if (explicit) get().showToast("Joylashuvni aniqlab bo‘lmadi. Telefon sozlamalarida ruxsat bering.", "error");
+      if (explicit) get().showToast("Joylashuvni aniqlab bo‘lmadi. Telefonda GPS va Telegram ruxsatini yoqing yoki tumanni tanlang.", "error");
       return null;
     }
   },

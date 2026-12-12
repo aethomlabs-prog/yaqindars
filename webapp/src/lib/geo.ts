@@ -1,4 +1,4 @@
-import { hasTgLocation, inTelegram, tgLocation, type Fix } from "./telegram";
+import { hasTgLocation, inTelegram, isTgLocationGranted, tgLocation, tgLocationDetail, type Fix } from "./telegram";
 
 export type { Fix };
 
@@ -43,13 +43,10 @@ async function browserPermission(): Promise<PermissionState | "unknown"> {
   }
 }
 
-/** Avtomatik (tugma bosilmasdan) joylashuvni so‘rash mumkinmi — ruxsat oynasi qayta-qayta chiqmasin */
+/** Avtomatik (tugma bosilmasdan) joylashuvni so‘rash mumkinmi — faqat ruxsat allaqachon berilgan bo‘lsa */
 export async function canAutoLocate(): Promise<boolean> {
-  if (inTelegram && hasTgLocation()) return true; // Telegram bir marta so‘raydi va eslab qoladi
-  const st = await browserPermission();
-  if (st === "granted") return true;
-  if (st === "denied") return false;
-  return !store(ASKED_KEY); // hali hech so‘ramagan bo‘lsak — bir marta so‘raymiz
+  if (inTelegram && hasTgLocation()) return isTgLocationGranted();
+  return (await browserPermission()) === "granted";
 }
 
 function browserFix(timeout: number): Promise<Fix> {
@@ -60,12 +57,12 @@ function browserFix(timeout: number): Promise<Fix> {
   });
 }
 
-/** Aniq joylashuv: Telegram ichida — Telegram LocationManager, brauzerda — GPS. */
+/** Aniq joylashuv: Telegram ichida — LocationManager (mavjud bo‘lmasa brauzer GPS’iga o‘tadi). */
 export async function getCurrentPosition(timeout = 12000): Promise<Fix> {
   if (inTelegram && hasTgLocation()) {
-    const t = await tgLocation();
-    if (t) return remember(t);
-    throw new Error("denied");
+    const r = await tgLocationDetail();
+    if (r.fix) return remember(r.fix);
+    if (r.denied) throw new Error("denied");
   }
   return remember(await browserFix(timeout));
 }
