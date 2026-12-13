@@ -219,15 +219,30 @@ export function CenterPage({ centerId }: { centerId: string }) {
         </button>
       }
       bottom={
-        c.groups.length > 0 && (
-          <div className="blur-bar hairline-t absolute inset-x-0 bottom-0 z-20 flex items-center gap-3 px-4 pt-3" style={{ paddingBottom: "calc(12px + var(--safe-bottom))" }}>
-            <div className="min-w-0 flex-1">
-              <div className="text-caption text-ink2">Oyiga</div>
-              <div className="tnum truncate text-headline">{fmtPriceFrom(minPrice, c.claimed)}</div>
-            </div>
-            <Button kind="green" onClick={() => openApply(firstFree)}>
-              Bepul sinov darsi
-            </Button>
+        (c.groups.length > 0 || !!c.phone) && (
+          <div className="blur-bar hairline-t absolute inset-x-0 bottom-0 z-20 flex items-center gap-2.5 px-4 pt-3" style={{ paddingBottom: "calc(12px + var(--safe-bottom))" }}>
+            {c.groups.length > 0 && (
+              <div className="min-w-0 flex-1">
+                <div className="text-caption text-ink2">Oyiga</div>
+                <div className="tnum truncate text-headline">{fmtPriceFrom(minPrice, c.claimed)}</div>
+              </div>
+            )}
+            {c.phone && (
+              <a
+                href={`tel:${c.phone}`}
+                onClick={() => haptic.light()}
+                aria-label="Qo‘ng‘iroq qilish"
+                className={`focus-ring pressable flex h-12 items-center justify-center gap-1.5 rounded-btn bg-tint/10 font-semibold text-tint ${c.groups.length > 0 ? "w-12 shrink-0" : "flex-1"}`}
+              >
+                <Phone size={20} aria-hidden />
+                {c.groups.length === 0 && <span>Qo‘ng‘iroq</span>}
+              </a>
+            )}
+            {c.groups.length > 0 && (
+              <Button kind="green" onClick={() => openApply(firstFree)}>
+                Bepul sinov darsi
+              </Button>
+            )}
           </div>
         )
       }

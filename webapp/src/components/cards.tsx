@@ -38,9 +38,13 @@ export function CenterRow({ c, km, free, minPrice, subjects, i = 0, onOpen }: { 
       onClick={onOpen ?? (() => push({ name: "center", centerId: c.id }))}
       className={`focus-ring pressable flex w-full gap-3 rounded-card p-3.5 text-left shadow-card ${c.vip ? "bg-gold-soft ring-1 ring-[#F5B700]/60" : "bg-card"}`}
     >
-      <SubjectIcon name={subjects[0] ?? "Boshqa"} size={48} />
+      {c.photoUrl ? (
+        <img src={c.photoUrl} alt="" loading="lazy" className="h-14 w-14 shrink-0 rounded-[14px] bg-card2 object-cover" />
+      ) : (
+        <SubjectIcon name={subjects[0] ?? "Boshqa"} size={52} />
+      )}
       <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
           <span className="truncate text-headline">{c.name}</span>
           {c.vip && <VipBadge />}
           {c.kind === "school" && (
@@ -49,11 +53,19 @@ export function CenterRow({ c, km, free, minPrice, subjects, i = 0, onOpen }: { 
           {c.verified && <BadgeCheck size={16} className="shrink-0 text-green-text" aria-label="Tasdiqlangan" />}
           {!c.claimed && <UnverifiedBadge />}
         </div>
-        <div className="mt-0.5 truncate text-footnote text-ink2">
-          <span className="tnum">{formatDistance(km)}</span> · {subjects.join(", ")}
+        <div className="mt-0.5 flex items-center gap-1.5 truncate text-footnote text-ink2">
+          <span className="tnum shrink-0">{formatDistance(km)}</span>
+          {c.rating ? (
+            <>
+              <span aria-hidden>·</span>
+              <Rating value={c.rating} />
+            </>
+          ) : null}
+          <span aria-hidden>·</span>
+          <span className="truncate">{subjects.join(", ")}</span>
         </div>
         <div className="mt-2 flex items-center justify-between gap-2">
-          <span className="tnum text-subhead font-semibold">{fmtPriceFrom(minPrice, c.claimed)}</span>
+          <span className="tnum text-subhead font-semibold text-ink">{fmtPriceFrom(minPrice, c.claimed)}</span>
           <SeatChip count={free} mode={c.kind === "school" ? "bool" : "count"} />
         </div>
       </div>
@@ -71,7 +83,11 @@ export function FreeSeatCard({ c, groupIndex, km }: { c: Center; groupIndex: num
       className="focus-ring pressable flex w-[240px] shrink-0 snap-start flex-col rounded-card bg-card p-4 text-left shadow-card"
     >
       <div className="flex items-center justify-between">
-        <SubjectIcon name={g.subject} size={40} />
+        {c.photoUrl ? (
+          <img src={c.photoUrl} alt="" loading="lazy" className="h-11 w-11 rounded-[12px] bg-card2 object-cover" />
+        ) : (
+          <SubjectIcon name={g.subject} size={40} />
+        )}
         <SeatChip count={g.freeSeats} />
       </div>
       <span className="mt-3 truncate text-headline">{c.name}</span>
