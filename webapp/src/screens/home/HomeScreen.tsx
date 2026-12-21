@@ -14,7 +14,8 @@ import { displayName, IS_DEMO, useApp, useApplications, useCenter, useOrigin, us
 import { useFilters } from "../../store/filters";
 import { useNav } from "../../store/nav";
 import { AddressSheet } from "./AddressSheet";
-import HomeBanner from "../../components/HomeBanner";
+import HomeBanner, { type BannerId } from "../../components/HomeBanner";
+import { triggerInstall } from "../../components/InstallPrompt";
 
 const GRID = ["Ingliz tili", "IELTS", "CEFR", "SAT", "Matematika", "IT", "Rus tili"];
 const MORE = SUBJECTS.filter((s) => !GRID.includes(s) && s !== "Boshqa");
@@ -139,8 +140,12 @@ export function HomeScreen() {
 
   const botUsername = useBotUsername();
 
-  const onBanner = (id: "seats" | "trial" | "owner") => {
-    if (id === "seats") {
+  const showToast = useApp((s) => s.showToast);
+
+  const onBanner = (id: BannerId) => {
+    if (id === "install") {
+      triggerInstall(showToast);
+    } else if (id === "seats") {
       setFilters({ freeOnly: true, subject: null });
       setTab("map");
     } else if (id === "trial") {

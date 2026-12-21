@@ -5,6 +5,7 @@
 .hb-slide{flex:0 0 100%;scroll-snap-align:start;position:relative;overflow:hidden;min-height:132px;padding:18px 16px 18px 18px;display:flex;align-items:center;justify-content:space-between;gap:8px;color:#fff;box-sizing:border-box}
 .hb-seats{background:#1E6FD9}
 .hb-trial{background:#13804F}
+.hb-install{background:#4338CA}
 .hb-owner{background:#0F3D7A}
 .hb-copy{position:relative;z-index:1;min-width:0}
 .hb-copy h3{margin:0;font-size:19px;line-height:1.2;font-weight:800;letter-spacing:-.2px}

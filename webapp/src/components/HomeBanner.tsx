@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { isStandalone } from "./InstallPrompt";
 import "./home-banner.css";
 
 /**
@@ -7,18 +8,22 @@ import "./home-banner.css";
  * Animatsiyalar faqat transform/opacity — 60 fps, batareyani yemaydi.
  */
 
+export type BannerId = "seats" | "trial" | "owner" | "install";
+
 type Slide = {
-  id: "seats" | "trial" | "owner";
+  id: BannerId;
   title: string;
   text: string;
   cta: string;
 };
 
-const SLIDES: Slide[] = [
+const ALL_SLIDES: Slide[] = [
   { id: "seats", title: "Hozir bo‘sh joy bor", text: "Yaqin atrofdagi guruhlar — jonli", cta: "Xaritani ochish" },
   { id: "trial", title: "Bepul sinov darsi", text: "Bir tugma bilan yoziling", cta: "Kurs tanlash" },
+  { id: "install", title: "Ilovani o‘rnatish", text: "Telegram’siz, 1 bosishda tez ochiladi", cta: "O‘rnatish" },
   { id: "owner", title: "Markaz egasimisiz?", text: "15 kun bepul · repetitor 45 000, markaz 75 000", cta: "Ulanish" },
 ];
+const SLIDES = isStandalone() ? ALL_SLIDES.filter((s) => s.id !== "install") : ALL_SLIDES;
 
 const PIN = "M50 4C26 4 8 22 8 46c0 30 42 70 42 70s42-40 42-70C92 22 74 4 50 4Z";
 
@@ -40,6 +45,18 @@ function Art({ id }: { id: Slide["id"] }) {
         <circle cx="60" cy="48" r="30" className="hb-glow" />
         <circle cx="60" cy="48" r="26" fill="#22B573" />
         <path d="M47 49l9 9 18-19" className="hb-check" />
+      </svg>
+    );
+  if (id === "install")
+    return (
+      <svg className="hb-art" viewBox="0 0 120 96" aria-hidden="true">
+        <g className="hb-float">
+          <rect x="38" y="10" width="44" height="76" rx="10" fill="rgba(255,255,255,.16)" stroke="#fff" strokeWidth="2.5" />
+          <line x1="54" y1="17" x2="66" y2="17" stroke="#fff" strokeWidth="2.5" strokeLinecap="round" opacity=".7" />
+          <path d="M60 33v22m0 0-8-8m8 8 8-8" fill="none" stroke="#fff" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round" />
+          <line x1="49" y1="64" x2="71" y2="64" stroke="#fff" strokeWidth="3" strokeLinecap="round" opacity=".85" />
+        </g>
+        <rect className="hb-shine" x="-40" y="0" width="24" height="96" />
       </svg>
     );
   return (

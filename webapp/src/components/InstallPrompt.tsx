@@ -25,13 +25,6 @@ interface BIPEvent extends Event {
   userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
 }
 
-const flag = (k: string) => {
-  try {
-    return localStorage.getItem(k) === "1";
-  } catch {
-    return false;
-  }
-};
 const setFlag = (k: string) => {
   try {
     localStorage.setItem(k, "1");
@@ -74,6 +67,27 @@ export const INSTALL_LANDING = FORCE && !inTelegram;
 
 type Mode = "telegram" | "pwa" | "ios";
 
+/** ?install=1 bo‘lsa — darhol ochiladi; oddiy ochilishda avtomatik chiqmaydi (bannerda turadi). */
+export async function triggerInstall(showToast?: (text: string, kind?: "ok" | "error" | "info") => void) {
+  haptic.light();
+  if (inTelegram) {
+    setFlag(ASKED_TG);
+    openLink(installUrl(), { tryBrowser: /iphone|ipad|ipod/i.test(navigator.userAgent) ? "safari" : "chrome" });
+    return;
+  }
+  if (deferred) {
+    await deferred.prompt();
+    const { outcome } = await deferred.userChoice;
+    deferred = null;
+    if (outcome === "accepted") {
+      setFlag(KEY);
+      showToast?.("YaqinDars telefoningizga o‘rnatildi", "ok");
+    }
+    return;
+  }
+  location.href = installUrl();
+}
+
 export function InstallPrompt() {
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState<Mode>("telegram");
@@ -81,11 +95,10 @@ export function InstallPrompt() {
   const started = useRef(false);
 
   useEffect(() => {
-    if (started.current || isStandalone() || INSTALL_LANDING) return;
+    if (!FORCE || started.current || isStandalone() || INSTALL_LANDING) return;
     started.current = true;
     const decide = (): Mode | null => {
-      if (inTelegram) return flag(ASKED_TG) && !FORCE ? null : "telegram";
-      if (flag(KEY) && !FORCE) return null;
+      if (inTelegram) return "telegram";
       if (deferred) return "pwa";
       if (isIOS()) return "ios";
       return null;
@@ -97,9 +110,8 @@ export function InstallPrompt() {
         setMode(m);
         setOpen(true);
       } else if (!inTelegram) {
-        // Chrome beforeinstallprompt’ni biroz kechroq yuborishi mumkin
         on = () => {
-          if (deferred && (!flag(KEY) || FORCE)) {
+          if (deferred) {
             setMode("pwa");
             setOpen(true);
           }
